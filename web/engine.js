@@ -1,3 +1,12 @@
+// Color names are shared by rule explanations, hint chips, and board labels.
+export const regionPalette = [
+  ['Lime','#d9e5ba'],['Peach','#e6c2a9'],['Teal','#c6dcd6'],['Yellow','#e7d9a4'],
+  ['Lavender','#cfc9e2'],['Sage','#b8d4ac'],['Pink','#e4c7ce'],['Blue','#bfcde0'],
+  ['Apricot','#e3c49a'],['Mint','#c1dfc2'],['Olive','#d7d3ac'],['Lilac','#c9bee0'],
+  ['Tan','#dbbcae'],['Aqua','#b8d9dd']
+].map(([name,hex])=>({name,hex}));
+const regionName = color => `${regionPalette[color].name.toLowerCase()} region`;
+
 export function random(seed) {
   return () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 }
@@ -257,17 +266,22 @@ export function findHint(game) {
   const at = i => `row ${row(i)+1}, column ${column(i)+1}`;
   const touches = (a,b) => Math.abs(row(a)-row(b))<=1&&Math.abs(column(a)-column(b))<=1;
   const ruledOut = i => targets.some(t => row(t)===row(i)||column(t)===column(i)||regions[t]===regions[i]||touches(t,i));
-  // Crosses can support deductions only when they are consistent with this
-  // board's unique solution. With a mistaken note, use confirmed targets only.
-  const ignoreNotes=marks.some((v,i)=>v===1&&isTarget(game,i));
-  const finish = hint => ignoreNotes ? {...hint,text:`Some crosses rule out a valid solution, so this hint ignores player crosses. ${hint.text}`} : hint;
+  // Validate notes against the visible rules, never the stored answer. If the
+  // notes cannot be verified, fall back to confirmed fireflies for safe hints.
+  const notes=marks.flatMap((v,i)=>v===1?[i]:[]);
+  const noteCheck=notes.length?solve(regions,n,{fixed:targets,excluded:notes,limit:1}):null;
+  const ignoreNotes=noteCheck!==null&&!noteCheck.solutions.length;
+  const noteMessage=noteCheck?.exhausted
+    ? 'This hint uses confirmed fireflies only; player crosses could not be verified.'
+    : 'The crossed cells leave no arrangement that satisfies every rule, so this hint ignores player crosses.';
+  const finish = hint => ignoreNotes ? {...hint,text:`${noteMessage} ${hint.text}`} : hint;
   const result = (kind,cells,text,colors=[],target=false) => finish({kind,cells,text,colors,target});
   // Give one exact reason and mark every affected, still-unmarked cell.
   for(const t of targets){
     const rules=[
       ['occupied-row',i=>row(i)===row(t),`Row ${row(t)+1} already has a firefly at ${at(t)}. Each row can contain only one firefly. Cross out the other cells in row ${row(t)+1}.`],
       ['occupied-column',i=>column(i)===column(t),`Column ${column(t)+1} already has a firefly at ${at(t)}. Each column can contain only one firefly. Cross out the other cells in column ${column(t)+1}.`],
-      ['occupied-color',i=>regions[i]===regions[t],`Color ${regions[t]+1} already has a firefly at ${at(t)}. Each color can contain only one firefly. Cross out the other cells of this color.`],
+      ['occupied-color',i=>regions[i]===regions[t],`The ${regionName(regions[t])} already has a firefly at ${at(t)}. Each color can contain only one firefly. Cross out the other cells of this color.`],
       ['touching',i=>touches(t,i),`The firefly at ${at(t)} needs space. Fireflies cannot touch along an edge or diagonally. Cross out these neighboring cells.`]
     ];
     for(const [kind,test,text] of rules){
@@ -282,7 +296,7 @@ export function findHint(game) {
   const openColors=groups.flatMap((cells,r)=>cells.length?[r]:[]);
   for(const color of openColors){
     const cells=groups[color];
-    if(cells.length===1)return result('last-in-color',cells,`Color ${color+1} has only one possible position left: ${at(cells[0])}. Every color needs one firefly, so place it here.`,[color],true);
+    if(cells.length===1)return result('last-in-color',cells,`The ${regionName(color)} has only one possible position left: ${at(cells[0])}. Every color needs one firefly, so place it here.`,[color],true);
   }
   const list = values => values.map(v=>v+1).join(', ');
   for(const [axis,lineOf] of [['row',row],['column',column]]){
@@ -292,14 +306,14 @@ export function findHint(game) {
       if(lines.size!==1)continue;
       const line=[...lines][0];
       const cells=candidates.filter(i=>marks[i]===0&&lineOf(i)===line&&regions[i]!==color);
-      if(cells.length)return result('color-in-line',cells,`All remaining positions for color ${color+1} are in ${axis} ${line+1}. Its firefly must occupy that ${axis}, which allows only one firefly. Cross out the other colors in ${axis} ${line+1}.`,[color]);
+      if(cells.length)return result('color-in-line',cells,`All remaining positions for the ${regionName(color)} are in ${axis} ${line+1}. Its firefly must occupy that ${axis}, which allows only one firefly. Cross out the other colors in ${axis} ${line+1}.`,[color]);
     }
     // Conversely, a line with just one color reserves that color's firefly.
     for(let line=0;line<n;line++){
       const lineCells=candidates.filter(i=>lineOf(i)===line), colors=new Set(lineCells.map(i=>regions[i]));
       if(colors.size!==1)continue;
       const color=[...colors][0], cells=groups[color].filter(i=>marks[i]===0&&lineOf(i)!==line);
-      if(cells.length)return result('line-in-color',cells,`${axis==='row'?'Row':'Column'} ${line+1} has only color ${color+1} left as a possible home for its firefly. That uses this color's one firefly. Cross out color ${color+1} outside ${axis} ${line+1}.`,[color]);
+      if(cells.length)return result('line-in-color',cells,`${axis==='row'?'Row':'Column'} ${line+1} has only the ${regionName(color)} left as a possible home for its firefly. That uses this color's one firefly. Cross out the ${regionName(color)} outside ${axis} ${line+1}.`,[color]);
     }
     // Hall's rule: k colors confined to k lines consume all k firefly slots.
     const lineMasks=groups.map(cells=>cells.reduce((mask,i)=>mask|(1<<lineOf(i)),0));
@@ -311,7 +325,7 @@ export function findHint(game) {
           if(lines.length!==count)return null;
           const colors=new Set(selected);
           const cells=candidates.filter(i=>marks[i]===0&&(mask&(1<<lineOf(i)))&&!colors.has(regions[i]));
-          return cells.length?result('shared-lines',cells,`Colors ${list(selected)} must place their ${count} fireflies within ${axis}s ${list(lines)}. Those ${count} ${axis}s have exactly ${count} firefly slots, so other colors cannot use them. Cross out all other colors in these ${axis}s.`,selected):null;
+          return cells.length?result('shared-lines',cells,`The ${selected.map(regionName).join(' and ')} must place their ${count} fireflies within ${axis}s ${list(lines)}. Those ${count} ${axis}s have exactly ${count} firefly slots, so other colors cannot use them. Cross out all other colors in these ${axis}s.`,selected):null;
         }
         for(let j=start;j<=openColors.length-(count-selected.length);j++){
           const color=openColors[j], hint=search(j+1,[...selected,color],mask|lineMasks[color]);
@@ -325,7 +339,7 @@ export function findHint(game) {
   // For a harder hint, follow forced placements after an assumption and name
   // the exact row, column, or color that loses its last available cell.
   function contradiction(assumption){
-    const placed=[...targets,assumption], available=new Set(candidates);
+    const placed=[...targets,assumption], available=new Set(candidates), steps=[];
     for(;;){
       for(const t of placed)for(const cell of available){
         if(row(t)===row(cell)||column(t)===column(cell)||regions[t]===regions[cell]||touches(t,cell))available.delete(cell);
@@ -335,17 +349,21 @@ export function findHint(game) {
         for(let group=0;group<n;group++){
           if(placed.some(t=>groupOf(t)===group))continue;
           const cells=[...available].filter(i=>groupOf(i)===group);
-          if(!cells.length)return `${name} ${group+1} would have no possible cell for its required firefly`;
-          if(cells.length===1)forced=cells[0];
+          const label=name==='color'?`the ${regionName(group)}`:`${name} ${group+1}`;
+          if(!cells.length)return {reason:`${label} would have no possible cell for its required firefly`,steps,conflict:{kind:name,group}};
+          if(cells.length===1)forced={cell:cells[0],kind:name,group,label};
         }
       }
       if(forced===null)return null;
-      placed.push(forced);
+      placed.push(forced.cell);steps.push(forced);
     }
   }
-  for(const i of candidates)if(marks[i]===0&&!isTarget(game,i)){
-    const reason=contradiction(i);
-    if(reason)return result('contradiction',[i],`If a firefly were placed at ${at(i)}, following the forced placements would leave a contradiction: ${reason}. Cross out ${at(i)}.`,[regions[i]]);
+  for(const i of candidates)if(marks[i]===0){
+    const proof=contradiction(i);
+    if(proof){
+      const steps=proof.steps.map(step=>`Then ${at(step.cell)} would be the only cell left in ${step.label}, forcing a firefly there.`).join(' ');
+      return {...result('contradiction',[i],`Suppose there were a firefly at ${at(i)}. ${steps?steps+' ':''}That would leave a contradiction: ${proof.reason}. The assumed firefly cannot go here. Cross out ${at(i)}.`,[regions[i]]),proof};
+    }
   }
   return null;
 }

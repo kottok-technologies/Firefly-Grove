@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {findHint,applyMove,isTarget,createGame,solve} from '../web/engine.js';
+import {findHint,applyMove,isTarget,createGame,solve,regionPalette} from '../web/engine.js';
 
 // Candidate-only fixtures isolate a deduction. Every crossed cell is empty,
 // and every remaining color includes its target in this valid arrangement.
@@ -28,6 +28,8 @@ for(const transpose of [false,true]){
   ])test(`${name} (${axis}s)`,()=>{
     const game=fixture(groups,transpose),hint=findHint(game);
     assert.ok(hint);assert.equal(hint.kind,kind);assert.match(hint.text,new RegExp(axis));
+    assert.doesNotMatch(hint.text,/colors? \d/i);
+    for(const color of hint.colors)assert.ok(hint.text.includes(regionPalette[color].name.toLowerCase()));
     const cells=expected.map(([r,c])=>transpose?c*6+r:r*6+c).sort((a,b)=>a-b);
     assert.deepEqual([...hint.cells].sort((a,b)=>a-b),cells);
     hint.cells.forEach(i=>{assert.equal(isTarget(game,i),false);assert.equal(game.marks[i],0);applyMove(game,i,hint.target);assert.equal(game.marks[i],1);});
@@ -64,21 +66,59 @@ test('hint sequences remain sound across board sizes and player note mistakes',(
     const g=createGame(7+10*(seed%7),seed);
     for(let i=0;i<g.marks.length;i++)if((i+seed)%5===0)applyMove(g,i,false);
     for(let step=0;step<=g.size*g.size&&!g.completed;step++){
-      const hint=findHint(g);if(!hint)break;
+      const hint=findHint({...g,get solution(){throw Error('Hints must not read the answer');}});if(!hint)break;
       assert.ok(hint.cells.length);
       for(const cell of hint.cells){assert.equal(isTarget(g,cell),hint.target);assert.notEqual(g.marks[cell],2);if(!hint.target)assert.equal(g.marks[cell],0);applyMove(g,cell,hint.target);}
       assert.equal(g.lives,3);assert.equal(g.mistakes,0);
     }
   }
 });
-test('contradiction hints name the exact group left without a firefly',()=>{
-  const game={size:6,solution:[1,3,5,0,2,4],
+const contradictionGame=()=>({size:6,solution:[1,3,5,0,2,4],
     marks:[0,0,1,0,1,1,0,1,1,0,1,1,0,0,1,0,0,0,0,0,1,0,0,0,1,0,0,1,0,0,1,1,0,1,0,1],
-    regions:[3,0,2,0,1,4,2,5,0,1,2,1,1,0,3,2,1,2,3,5,0,4,3,5,4,0,4,4,0,2,3,3,2,4,5,1]};
+    regions:[3,0,2,0,1,4,2,5,0,1,2,1,1,0,3,2,1,2,3,5,0,4,3,5,4,0,4,4,0,2,3,3,2,4,5,1]});
+test('contradiction hints name the exact group left without a firefly',()=>{
+  const game=contradictionGame();
   const hint=findHint(game);
   assert.equal(hint.kind,'contradiction');assert.deepEqual(hint.cells,[0]);
   assert.match(hint.text,/row 4 would have no possible cell/);
   const excluded=game.marks.flatMap((v,i)=>v===1?[i]:[]);
   const proof=solve(game.regions,6,{fixed:[0],excluded});
   assert.equal(proof.exhausted,false);assert.equal(proof.solutions.length,0);
+});
+
+test('hints depend only on visible state, including when notes are inconsistent',()=>{
+  const invalidNotes=createGame(1,42);
+  invalidNotes.solution.forEach((column,row)=>{if(invalidNotes.marks[row*invalidNotes.size+column]!==2)invalidNotes.marks[row*invalidNotes.size+column]=1;});
+  for(const game of [fixture(confined),fixture(lineOnly),fixture(pair),fixture(triple),contradictionGame(),invalidNotes,createGame(1,42)]){
+    const before=structuredClone(game),expected=findHint(game);
+    assert.ok(expected);
+    assert.deepEqual(findHint({...game,solution:Array(game.size).fill(0)}),expected);
+    assert.deepEqual(findHint({...game,get solution(){throw Error('Hidden answer accessed');}}),expected);
+    assert.deepEqual(game,before,'finding a hint must not alter the board');
+  }
+  assert.match(findHint(invalidNotes).text,/crossed cells leave no arrangement/);
+});
+
+test('every hypothetical placement in a contradiction has a visible sole-candidate proof',()=>{
+  const game=contradictionGame(),hint=findHint(game),n=game.size;
+  const groupOf=(kind,i)=>kind==='row'?Math.floor(i/n):kind==='column'?i%n:game.regions[i];
+  const placed=game.marks.flatMap((mark,i)=>mark===2?[i]:[]);
+  placed.push(hint.cells[0]);
+  const available=new Set(game.marks.flatMap((mark,i)=>mark===0?[i]:[]));
+  const eliminate=()=>{
+    for(const cell of available)if(placed.some(t=>
+      ['row','column','color'].some(kind=>groupOf(kind,t)===groupOf(kind,cell))||
+      (Math.abs(Math.floor(t/n)-Math.floor(cell/n))<=1&&Math.abs(t%n-cell%n)<=1)))available.delete(cell);
+  };
+  assert.ok(hint.proof.steps.length,'the fixture exercises a chain, not just an immediate contradiction');
+  for(const step of hint.proof.steps){
+    eliminate();
+    assert.deepEqual([...available].filter(i=>groupOf(step.kind,i)===step.group),[step.cell]);
+    assert.ok(hint.text.includes(`row ${Math.floor(step.cell/n)+1}, column ${step.cell%n+1}`));
+    placed.push(step.cell);
+  }
+  eliminate();
+  const {kind,group}=hint.proof.conflict;
+  assert.ok(!placed.some(i=>groupOf(kind,i)===group));
+  assert.equal([...available].filter(i=>groupOf(kind,i)===group).length,0);
 });
