@@ -27,7 +27,9 @@ if (adAppId.startsWith('ca-app-pub-3940256099942544') && !adUnitId.startsWith('c
 
 android {
     namespace 'com.fireflygrove.game'
-    compileSdk 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
     defaultConfig {
         applicationId 'com.fireflygrove.game'
         minSdk 31
@@ -87,7 +89,7 @@ tasks.configureEach { task ->
 dependencies {
     implementation 'com.k-id:core-ui:1.0.0'
     implementation 'androidx.activity:activity-compose:1.10.1'
-    implementation platform('androidx.compose:compose-bom:2026.09.00')
+    implementation platform('androidx.compose:compose-bom:2026.11.01')
     implementation 'androidx.compose.material3:material3'
     implementation 'androidx.webkit:webkit:1.12.1'
     implementation 'com.google.android.gms:play-services-games-v2:22.1.0'

@@ -1,5 +1,6 @@
 node_modules/
 android/.gradle/
+android/.kotlin/
 android/local.properties
 android/play-games.properties
 android/**/build/
