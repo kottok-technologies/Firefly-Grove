@@ -3,6 +3,11 @@ export function hintFocus(game,hint){
   const {size:n,marks,regions}=game,first=hint.cells[0];
   const indices=marks.map((_,i)=>i);
   const row=i=>Math.floor(i/n),column=i=>i%n;
+  if(hint.kind==='contradiction'&&hint.proof){
+    const groups=[...hint.proof.steps,hint.proof.conflict];
+    return indices.filter(i=>hint.cells.includes(i)||groups.some(({kind,group})=>
+      (kind==='row'?row(i):kind==='column'?column(i):regions[i])===group));
+  }
   if(hint.kind==='occupied-row')return indices.filter(i=>row(i)===row(first));
   if(hint.kind==='occupied-column')return indices.filter(i=>column(i)===column(first));
   if(hint.kind==='touching'){

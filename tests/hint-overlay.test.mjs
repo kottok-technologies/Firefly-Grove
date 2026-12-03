@@ -11,6 +11,7 @@ test('hint previews include the occupied line, neighboring firefly, or relevant 
   assert.deepEqual(hintFocus(game,{kind:'touching',cells:[0,2,4,6,8,9,10]}),[0,1,2,4,5,6,8,9,10]);
   assert.deepEqual(hintFocus(game,{kind:'last-in-color',cells:[11],colors:[3]}),[10,11,14,15]);
   assert.deepEqual(hintFocus(game,{kind:'touching',cells:[15]}),[15]);
+  assert.deepEqual(hintFocus(game,{kind:'contradiction',cells:[0],proof:{steps:[{kind:'column',group:2},{kind:'color',group:2}],conflict:{kind:'row',group:1}}}),[0,2,4,5,6,7,8,9,10,12,13,14]);
   assert.deepEqual(hintFocus(game,{cells:[]}),[]);
 });
 
