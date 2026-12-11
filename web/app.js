@@ -1,4 +1,6 @@
-import {showKidSettings,hasKidSettings,requireCustomUsername,kidStatus} from './kid-bridge.js';
+import {showKidSettings,setupKidLeaderboards,hasKidSettings,requireCustomUsername,kidStatus} from './kid-bridge.js';
+import {createOnboarding} from './onboarding.js';
+import {createCelebrations} from './celebrations.js';
 import {createMotion} from './motion.js';
 import {createFireflyPlayer} from './firefly-player.js';
 import {cloudBridge} from './cloud-bridge.js';
@@ -27,7 +29,7 @@ const fly = '<span class="firefly-arrival"><img class="firefly-sprite" src="./as
 const cross = '<svg class="cross-mark" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke-linecap="round"><g stroke="#fffdec" stroke-width="6"><path class="cross-line" pathLength="1" d="M8 8 24 24"/><path class="cross-line cross-second" pathLength="1" d="M24 8 8 24"/></g><g stroke="#234536" stroke-width="3.5"><path class="cross-line" pathLength="1" d="M8 8 24 24"/><path class="cross-line cross-second" pathLength="1" d="M24 8 8 24"/></g></svg>';
 const defaults = () => ({ version:1, installSeed:crypto.getRandomValues(new Uint32Array(1))[0], level:1, completed:0, hints:3, reveals:2, game:null, settings:{ autoCross:false, haptics:true } });
 let state;
-let cloud=null,cloudChoiceCancel=null,restoringCloud=false,nativePaused=false;
+let cloud=null,cloudChoiceCancel=null,restoringCloud=false,nativePaused=false,onboarding=null;
 try { state=JSON.parse(localStorage.getItem(STORAGE)); if(state?.version!==1 || !Number.isInteger(state.level) || !state.settings) state=null; } catch {}
 state ||= defaults();
 delete state.settings.targetMode;
@@ -35,10 +37,16 @@ state.puzzleKeys ||= [];
 state.dailyRecords ||= {};
 // Keep test-server identities separate from real online profiles.
 state.leaderboardProfiles ||= {};
-const profiles=profileManager({profiles:state.leaderboardProfiles,origin:LEADERBOARD_ORIGIN,api:raceApi,persist:()=>save()});
+state.onlineRankings ??= hasKidSettings?!!state.leaderboardProfiles[LEADERBOARD_ORIGIN]?.token:true;
+function onlineAllowed(){return !hasKidSettings||state.onlineRankings===true;}
+function onlineApi(path,options){
+  if(!onlineAllowed())return Promise.reject(Error('Online leaderboards are off. Choose Leaderboard setup in Settings.'));
+  return raceApi(path,options);
+}
+const profiles=profileManager({profiles:state.leaderboardProfiles,origin:LEADERBOARD_ORIGIN,api:onlineApi,persist:()=>save()});
 state.leaderboardProfile=profiles.profile;
-const hearts=heartsManager({state,origin:LEADERBOARD_ORIGIN,profile:profiles.profile,ensureOnline:profiles.ensureOnline,api:raceApi,persist:()=>save()});
-const prizes=placementRewards({state,origin:LEADERBOARD_ORIGIN,profile:profiles.profile,api:raceApi,persist:()=>{
+const hearts=heartsManager({state,origin:LEADERBOARD_ORIGIN,profile:profiles.profile,ensureOnline:profiles.ensureOnline,api:onlineApi,persist:()=>save()});
+const prizes=placementRewards({state,origin:LEADERBOARD_ORIGIN,profile:profiles.profile,api:onlineApi,persist:()=>{
   if(restoringCloud)throw Error('Your save is changing. Please reopen rewards after restoring.');
   if(mode==='daily')state.dailyRun=game;else state.game=game;
   localStorage.setItem(STORAGE,JSON.stringify(state));try{cloud?.changed();}catch{}
@@ -53,6 +61,7 @@ const mistakeTimers=new WeakMap();
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
 const motion=createMotion(document,reducedMotion);
 const fireflies=createFireflyPlayer();
+const celebrations=createCelebrations({stage:$('board-celebrations'),player:createFireflyPlayer(),reducedMotion,announce:text=>message(text)});
 function stopIdle(){
   clearTimeout(idleTimer);idleTimer=null;
   fireflies.stop('idle');
@@ -74,6 +83,7 @@ function scheduleIdle(){
   },2400+Math.random()*4200);
 }
 reducedMotion.addEventListener('change',()=>{
+  celebrations.clear();
   stopIdle();
   finishCellMotion();
   scheduleIdle();
@@ -113,6 +123,7 @@ function showHint(hint,kind){
 }
 function outOfLives(){return isPlaying&&game?.lives<=0;}
 function dialog(name,values){
+  celebrations.clear();
   cancelTap();cancelDrag();stopIdle();$('game-status').classList.remove('show-toast');
   $('close-modal').hidden=outOfLives();
   const replacing=modal.open;
@@ -137,7 +148,7 @@ function renderHome(){
   const journey=state.game;
   $('play-label').textContent=journey&&!journey.completed?`Continue level ${journey.level}`:state.level===1?'Begin training':`Play level ${state.level}`;
   $('play-meta').textContent=`${config.size} × ${config.size} · ${config.givens===2?'Two starter fireflies':config.givens===1?'One starter firefly':config.label}`;
-  $('hearts-home-status').textContent=hearts.pending().length?`${hearts.pending().length} completed ${hearts.pending().length===1?'level':'levels'} awaiting upload today`:'Earn 1–3 hearts for each journey level you finish.';
+  $('hearts-home-status').textContent=!onlineAllowed()?'Online rankings are optional. Set them up whenever you like.':hearts.pending().length?`${hearts.pending().length} completed ${hearts.pending().length===1?'level':'levels'} awaiting upload today`:'Earn 1–3 hearts for each journey level you finish.';
   $('home-hints').textContent=state.hints;$('home-reveals').textContent=state.reveals;
   $('progress').style.width=`${state.completed%CARE_PACKAGE_LEVELS/CARE_PACKAGE_LEVELS*100}%`;
   $('milestone-text').textContent=`${CARE_PACKAGE_LEVELS-state.completed%CARE_PACKAGE_LEVELS} more ${CARE_PACKAGE_LEVELS-state.completed%CARE_PACKAGE_LEVELS===1?'level':'levels'} to your next care package.`;
@@ -150,11 +161,12 @@ function renderHome(){
   if(!$('daily-previous').hidden)$('daily-previous').textContent=`Continue unfinished run · ${previous.dailyDay}`;
 }
 function showHome(){
+  celebrations.clear();
   cancelTap();cancelDrag();close();isPlaying=false;stopIdle();finishCellMotion();
   motion.screen(()=>{document.body.classList.remove('playing');$('puzzle-screen').hidden=true;$('landing-screen').hidden=false;$('play').focus();return $('landing-screen');},'back');
   tick=Date.now();save();renderHome();
 }
-window.returnToLanding=()=>{if(!isPlaying)return false;showHome();return true;};
+window.returnToLanding=()=>{if(onboarding?.active)return onboarding.cancel();if(!isPlaying)return false;showHome();return true;};
 $('back-home').onclick=showHome;
 $('play').onclick=async()=>{
   if(busy)return;
@@ -179,10 +191,11 @@ $('daily-play').onclick=()=>{
   if(run?.dailyDay===day&&run.startedAt!==null&&!run.completed&&run.lives>0){enterDaily(day);return;}
   dialog('dailyIntro');
   $('daily-start').onclick=()=>{close();enterDaily(dailyKey(),true);};
-  const ranked=document.createElement('button');ranked.className='primary';ranked.textContent='Race online →';ranked.onclick=async()=>{ranked.disabled=true;try{await profiles.ensureOnline();close();enterDaily(dailyKey(),true,true);}catch(error){dialog('raceStartError');$('race-error').textContent=error.message;$('race-home').onclick=showHome;}finally{ranked.disabled=false;}};$('daily-start').before(ranked);$('daily-start').textContent='Practice offline';$('daily-start').className='secondary';
+  const ranked=document.createElement('button');ranked.className='primary';ranked.textContent='Race online →';ranked.onclick=async()=>{if(!onlineAllowed()){close();onboarding.online(()=>$('daily-play').click());return;}ranked.disabled=true;try{await profiles.ensureOnline();close();enterDaily(dailyKey(),true,true);}catch(error){dialog('raceStartError');$('race-error').textContent=error.message;$('race-home').onclick=showHome;}finally{ranked.disabled=false;}};$('daily-start').before(ranked);$('daily-start').textContent='Practice offline';$('daily-start').className='secondary';
 };
 $('daily-previous').onclick=()=>{if(state.dailyRun)enterDaily(state.dailyRun.dailyDay);};
 async function newDailyRun(day,ranked=!!game?.online){
+  celebrations.clear();
   cancelTap();cancelDrag();busy=true;game=null;renderedGame=null;
   $('board-wrap').classList.add('is-generating');
   $('board-complete').hidden=true;$('board-wrap').classList.remove('is-complete');
@@ -196,7 +209,7 @@ async function newDailyRun(day,ranked=!!game?.online){
   }catch{game=createDailyGame(day);}
   if(ranked){
     try{
-      const ticket=await raceApi('runs',{method:'POST',profile:state.leaderboardProfile,body:{day,version:'speed-v1'}});
+      const ticket=await onlineApi('runs',{method:'POST',profile:state.leaderboardProfile,body:{day,version:'speed-v1'}});
       if(ticket.day!==day||ticket.seed!==game.seed||ticket.size!==game.size)throw Error('Puzzle version mismatch. Update the app to race online.');
       game.online={runId:ticket.id,profileId:state.leaderboardProfile.id,status:'active'};game.rankedFinds=[];
     }catch(error){busy=false;$('loading').hidden=true;game=null;dialog('raceStartError');$('race-error').textContent=error.message;$('race-home').onclick=showHome;return;}
@@ -281,6 +294,7 @@ function render(){
     });
   }
   if(fresh)scheduleIdle();
+  celebrations.update(game,{silent:!isPlaying||modal.open||nativePaused||document.hidden});
   updateTime();
 }
 function playFound(cell){
@@ -289,6 +303,7 @@ function playFound(cell){
 }
 function updateTime(){if(game)$('time').textContent=mode==='daily'?formatSpeed(dailyElapsed(game)):`${String(Math.floor(game.elapsed/60)).padStart(2,'0')}:${String(game.elapsed%60).padStart(2,'0')}`;}
 async function newLevel(restart=false){
+  celebrations.clear();
   if(mode==='daily')return newDailyRun(game?.dailyDay||dailyKey());
   cancelTap();cancelDrag();busy=true;$('board-wrap').classList.add('is-generating');$('board-complete').hidden=true;$('board-wrap').classList.remove('is-complete');$('loading').hidden=false;$('hint').disabled=$('reveal').disabled=true;
   if(restart){game={...game,marks:Array(game.size**2).fill(0),lives:3,mistakes:0,elapsed:0,completed:false,heartFinds:[],heartCompletion:null};game.givens.forEach(i=>game.marks[i]=2);finishLoad();return;}
@@ -481,6 +496,9 @@ $('help').onclick=()=>dialog('help');
 function showSettings(){
   dialog('settings');
   $('kid-settings').hidden=!hasKidSettings;
+  $('leaderboard-setup').hidden=!hasKidSettings;
+  $('leaderboard-setup').textContent=onlineAllowed()?'Leaderboards: on · Manage setup':'Set up optional leaderboards';
+  $('leaderboard-setup').onclick=()=>{close();onboarding.online();};
   if(hasKidSettings){
     $('profile-save').disabled=$('race-name').disabled=true;
     void kidStatus().then(status=>{if($('profile-save')){$('profile-save').disabled=$('race-name').disabled=!status.username;}}).catch(()=>{});
@@ -567,18 +585,25 @@ cloud=cloudManager({bridge:cloudBridge(),storage:localStorage,readState:()=>stat
 void cloud.initialize();
 $('settings').onclick=showSettings;
 $('cloud-attention').onclick=()=>{showSettings();cloud.showChoices();};
-document.addEventListener('firefly-pause',()=>{nativePaused=true;cancelTap();cancelDrag();save();tick=Date.now();stopIdle();finishCellMotion();if(!restoringCloud)void cloud.flush();});
-document.addEventListener('firefly-resume',()=>{nativePaused=false;tick=Date.now();updateTime();scheduleIdle();if(!restoringCloud){void cloud.flush();void syncHearts();}});
+document.addEventListener('firefly-pause',()=>{nativePaused=true;celebrations.clear();cancelTap();cancelDrag();save();tick=Date.now();stopIdle();finishCellMotion();if(!restoringCloud)void cloud.flush();});
+document.addEventListener('firefly-resume',()=>{nativePaused=false;tick=Date.now();updateTime();scheduleIdle();void onboarding?.refresh();if(!restoringCloud){void cloud.flush();void syncHearts();}});
 setInterval(()=>{const now=Date.now();if(mode==='journey'&&isPlaying&&!nativePaused&&game&&!busy&&!game.completed&&game.lives>0&&!document.hidden&&!modal.open){game.elapsed+=Math.min(2,Math.floor((now-tick)/1000));updateTime();if(game.elapsed%10===0)save();}tick=now;},1000);
 setInterval(()=>{if(mode==='daily'&&isPlaying&&game&&!busy&&!document.hidden)updateTime();},100);
 setInterval(()=>{if(!isPlaying)renderHome();},30000);
-document.addEventListener('visibilitychange',()=>{cancelTap();cancelDrag();save();tick=Date.now();if(document.hidden){stopIdle();finishCellMotion();if(!restoringCloud)void cloud.flush();}else{renderHome();updateTime();scheduleIdle();void syncHearts();}});
+document.addEventListener('visibilitychange',()=>{cancelTap();cancelDrag();save();tick=Date.now();if(document.hidden){celebrations.clear();stopIdle();finishCellMotion();if(!restoringCloud)void cloud.flush();}else{renderHome();updateTime();scheduleIdle();void syncHearts();}});
 render();save();
+onboarding=createOnboarding({root:$('onboarding-screen'),state,profile:profiles.profile,native:hasKidSettings,status:kidStatus,
+  animate:element=>motion.enter(element),
+  rename:async name=>{await requireCustomUsername();return profiles.rename(name);},verify:setupKidLeaderboards,persist:save,
+  onFinished:enabled=>{renderHome();if(!isPlaying)$('play').focus();if(enabled){profiles.ensureOnline().catch(()=>{});void syncHearts();}}
+});
+onboarding.start();
 if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
 
 
 
 async function showLeaderboard(day=dailyKey()){
+  if(!onlineAllowed()){close();onboarding.online(()=>showLeaderboard(day));return;}
   dialog('leaderboard');
   addPlacementLink(day);
   $('ranking-day').value=day;$('ranking-day').max=dailyKey();$('ranking-day').min=new Date(Date.now()-90*86400000).toISOString().slice(0,10);
@@ -587,7 +612,7 @@ async function showLeaderboard(day=dailyKey()){
   if(pending?.completed&&pending.online&&!pending.online.result){const retry=document.createElement('button');retry.className='secondary';retry.textContent='Upload finished race';retry.onclick=async()=>{await submitRace(pending);showLeaderboard(day);};$('ranking-entries').before(retry);}
   const status=$('ranking-status'),list=$('ranking-entries');
   try{
-    const data=await raceApi('leaderboard?day='+encodeURIComponent(day),{profile:state.leaderboardProfile});if(!status.isConnected)return;
+    const data=await onlineApi('leaderboard?day='+encodeURIComponent(day),{profile:state.leaderboardProfile});if(!status.isConnected)return;
     status.textContent=data.total?`${data.total} racers · top 50${data.mine?' · Your best: #'+data.mine.rank+' · '+formatSpeed(data.mine.elapsedMs):''}`:'No times yet. Be the first to finish an online race!';
     for(const entry of data.entries){const row=document.createElement('div');row.className='ranking-row'+(entry.isYou?' ranking-you':'');const who=document.createElement('span'),time=document.createElement('strong');who.textContent=`#${entry.rank}  ${entry.name} · ${entry.tag}${entry.isYou?' (you)':''}`;time.textContent=formatSpeed(entry.elapsedMs);row.append(who,time);const mistakes=document.createElement('small');mistakes.textContent=`${entry.mistakes} mistakes`;row.append(mistakes);list.append(row);}
   }catch(error){if(status.isConnected)status.textContent=error.message;}
@@ -599,30 +624,31 @@ function updateRaceStatus(run){
 const submittingRaces=new WeakSet();
 async function submitRace(run){
   if(!run.online||submittingRaces.has(run))return;submittingRaces.add(run);delete run.online.error;updateRaceStatus(run);
-  try{if(state.leaderboardProfile?.id!==run.online.profileId)throw Error('This race belongs to a different player profile.');run.online.result=await raceApi('finish',{method:'POST',profile:state.leaderboardProfile,body:{runId:run.online.runId,finds:run.rankedFinds,elapsedMs:run.elapsedMs}});run.online.status='finished';}
+  try{if(state.leaderboardProfile?.id!==run.online.profileId)throw Error('This race belongs to a different player profile.');run.online.result=await onlineApi('finish',{method:'POST',profile:state.leaderboardProfile,body:{runId:run.online.runId,finds:run.rankedFinds,elapsedMs:run.elapsedMs}});run.online.status='finished';}
   catch(error){run.online.error=error.message+' Your finish time is saved. Retry when connected.';}
   finally{submittingRaces.delete(run);delete run.online.sending;try{if(!restoringCloud){localStorage.setItem(STORAGE,JSON.stringify(state));cloud?.changed();}}catch{}updateRaceStatus(run);}
 }
 const rankingButton=document.createElement('button');rankingButton.id='leaderboard';rankingButton.className='secondary leaderboard-button';rankingButton.textContent='Speed leaderboard ◷';rankingButton.onclick=()=>showLeaderboard();$('daily-previous').before(rankingButton);
 const prizeButton=document.createElement('button');prizeButton.id='placement-rewards';prizeButton.className='secondary';prizeButton.textContent='Leaderboard rewards ♕';prizeButton.onclick=()=>showPlacementRewards();$('hearts-leaderboard').after(prizeButton);
 async function showPlacementRewards(day=new Date(Date.now()-86400000).toISOString().slice(0,10)){
+  if(!onlineAllowed()){close();onboarding.online(()=>showPlacementRewards(day));return;}
   dialog('placementRewards');
   const date=$('prize-day'),entries=$('prize-entries');date.value=day;date.max=dailyKey();date.min=new Date(Date.now()-90*86400000).toISOString().slice(0,10);
   date.onchange=()=>showPlacementRewards(date.value);$('prize-refresh').onclick=()=>showPlacementRewards(day);
   try{
     await profiles.ensureOnline();
     if(!entries.isConnected)return;
-    await renderPlacementRewards({container:entries,day,api:raceApi,profile:profiles.profile,rewards:prizes,onAdded:()=>{renderHome();$('hints').textContent=state.hints;$('reveals').textContent=state.reveals;}});
+    await renderPlacementRewards({container:entries,day,api:onlineApi,profile:profiles.profile,rewards:prizes,onAdded:()=>{renderHome();$('hints').textContent=state.hints;$('reveals').textContent=state.reveals;}});
   }catch(error){if(entries.isConnected)entries.textContent=error.message;}
 }
 function addPlacementLink(day){
   const button=document.createElement('button');button.className='secondary';button.textContent='Placement rewards for this date';button.onclick=()=>showPlacementRewards(day);$('modal-content').append(button);
 }
 
-if(LEADERBOARD_ORIGIN){profiles.ensureOnline().catch(()=>{});void syncHearts();}
-window.addEventListener('online',()=>{if(LEADERBOARD_ORIGIN){profiles.ensureOnline().catch(()=>{});void syncHearts();}});
+if(LEADERBOARD_ORIGIN&&onlineAllowed()){profiles.ensureOnline().catch(()=>{});void syncHearts();}
+window.addEventListener('online',()=>{if(LEADERBOARD_ORIGIN&&onlineAllowed()){profiles.ensureOnline().catch(()=>{});void syncHearts();}});
 async function syncHearts(){
-  if(restoringCloud)return;
+  if(restoringCloud||!onlineAllowed())return;
   await hearts.flush();
   if(restoringCloud)return;
   renderHome();
@@ -633,10 +659,12 @@ async function syncHearts(){
 function updateJourneyHeartStatus(run){
   if(game!==run||!$('journey-heart-status'))return;
   const entry=run.heartCompletion;
+  if(!onlineAllowed()){$('journey-heart-status').textContent=`Finished with ${run.lives} hearts. Online leaderboards are optional.`;return;}
   $('journey-heart-status').textContent=!entry?'This level has already contributed its hearts.':entry.status==='synced'?`+${entry.hearts} hearts · Daily total ${entry.result.mine.hearts} · Rank #${entry.result.mine.rank}`:entry.status==='duplicate'?'This level has already contributed its hearts.':entry.status==='pending'?`${entry.hearts} hearts awaiting upload. Sync before 00:00 UTC.${entry.error?' '+entry.error:''}`:entry.error;
 }
 $('hearts-leaderboard').onclick=()=>showHeartsLeaderboard();
 async function showHeartsLeaderboard(day=dailyKey()){
+  if(!onlineAllowed()){close();onboarding.online(()=>showHeartsLeaderboard(day));return;}
   // The completed board keeps its Next level button behind the rankings.
   dialog('heartsLeaderboard');
   addPlacementLink(day);
@@ -645,7 +673,7 @@ async function showHeartsLeaderboard(day=dailyKey()){
   const status=$('hearts-status'),list=$('hearts-entries');
   try{
     await hearts.flush();
-    const data=await raceApi('hearts?day='+encodeURIComponent(day),{profile:state.leaderboardProfile});if(!status.isConnected)return;
+    const data=await onlineApi('hearts?day='+encodeURIComponent(day),{profile:state.leaderboardProfile});if(!status.isConnected)return;
     status.textContent=data.total?`${data.total} ${data.total===1?'player':'players'} · top 50${data.mine?' · You: #'+data.mine.rank+' · '+data.mine.hearts+' hearts':''}`:'No hearts yet. Finish a journey level to join today’s rankings!';
     for(const entry of data.entries){
       const row=document.createElement('div');row.className='ranking-row'+(entry.isYou?' ranking-you':'');
@@ -661,6 +689,7 @@ async function showHeartsLeaderboard(day=dailyKey()){
 }
 
 document.addEventListener('firefly-permissions',()=>{
+  void onboarding?.refresh();
   if($('profile-save')&&hasKidSettings)void kidStatus().then(status=>{if($('profile-save'))$('profile-save').disabled=$('race-name').disabled=!status.username;}).catch(()=>{});
   if(!restoringCloud)void syncHearts();
 });

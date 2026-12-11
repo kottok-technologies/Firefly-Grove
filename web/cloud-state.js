@@ -1,6 +1,6 @@
 export const CLOUD_FORMAT='firefly-cloud-v1';
 export const CLOUD_LIMIT=2500000;
-const fields=['version','installSeed','level','completed','hints','reveals','settings','game','puzzleKeys','dailyRecords','dailyRun'];
+const fields=['version','installSeed','level','completed','hints','reveals','settings','game','puzzleKeys','dailyRecords','dailyRun','onboardingVersion','onlineRankings'];
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const integer=(value,min,max)=>Number.isSafeInteger(value)&&value>=min&&value<=max;
 function invalid(){throw Error('This cloud save is damaged or uses an unsupported version. Your device save is unchanged.');}
@@ -25,6 +25,7 @@ function validateGame(game,daily=false){
   }else if(!integer(game.level,1,1000000)||!integer(game.seed,0,0xffffffff)||game.generation!==undefined&&!['journey-v1','journey-v2','journey-v3','journey-v4'].includes(game.generation))invalid();
 }
 function validateState(state){
+  if(state.onboardingVersion!==undefined&&state.onboardingVersion!==1||state.onlineRankings!==undefined&&typeof state.onlineRankings!=='boolean')invalid();
   if(!plain(state)||state.version!==1||!integer(state.installSeed,0,0xffffffff)||!integer(state.level,1,1000000)||!integer(state.completed,0,1000000))invalid();
   if(!integer(state.hints,0,1000000)||!integer(state.reveals,0,1000000)||!plain(state.settings)||typeof state.settings.autoCross!=='boolean'||typeof state.settings.haptics!=='boolean')invalid();
   validateGame(state.game);validateGame(state.previousPuzzle);validateGame(state.dailyRun,true);

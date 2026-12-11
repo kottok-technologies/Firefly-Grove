@@ -19,8 +19,8 @@ internal object KidBridge {
                 val request = JSONObject(text)
                 val id = request.optString("id")
                 val operation = request.optString("operation")
-                if (!id.matches(Regex("[a-z0-9-]{1,64}")) || operation !in setOf("status", "settings")) return@addWebMessageListener
-                if (operation == "settings") gate.openSettings()
+                if (!id.matches(Regex("[a-z0-9-]{1,64}")) || operation !in setOf("status", "settings", "leaderboards")) return@addWebMessageListener
+                if (operation != "status") gate.openSettings(operation == "leaderboards")
                 val proof = gate.proof()
                 reply.postMessage(JSONObject().put("id", id).put("ok", true)
                     .put("rankings", gate.allowed("leaderboard-and-rankings"))
