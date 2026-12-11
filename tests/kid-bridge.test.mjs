@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {kidBridge,onlineConsent,requireCustomUsername,kidStatus,showKidSettings} from '../web/kid-bridge.js';
+import {kidBridge,onlineConsent,requireCustomUsername,kidStatus,showKidSettings,setupKidLeaderboards} from '../web/kid-bridge.js';
 test('k-ID bridge correlates messages, times out, and ignores malformed/unsolicited replies',async()=>{
   let sent,timeout,cleared=0;
   const native={postMessage(text){sent=JSON.parse(text);}};
@@ -17,17 +17,19 @@ test('k-ID bridge correlates messages, times out, and ignores malformed/unsolici
   await assert.rejects(broken.request(),/closed/);
   assert.equal(kidBridge(null),null);
   assert.deepEqual(await onlineConsent('hearts'),{});
-  await requireCustomUsername();await showKidSettings();assert.equal(await kidStatus(),null);
+  await requireCustomUsername();await showKidSettings();await setupKidLeaderboards();assert.equal(await kidStatus(),null);
 });
 test('Android online actions require native permission and backend claim proof; browser preview stays independent',async()=>{
   const code=await import('node:fs/promises').then(fs=>fs.readFile(new URL('../web/kid-bridge.js',import.meta.url),'utf8'));
   let status={rankings:true,publicProfile:true,username:true,proof:'a'.repeat(64)};
-  globalThis.FireflyKid={postMessage(text){const {id}=JSON.parse(text);queueMicrotask(()=>this.onmessage({data:JSON.stringify({...status,id})}));}};
+  let operation;
+  globalThis.FireflyKid={postMessage(text){const request=JSON.parse(text);operation=request.operation;queueMicrotask(()=>this.onmessage({data:JSON.stringify({...status,id:request.id})}));}};
   const module=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
   assert.deepEqual(await module.onlineConsent('hearts'),{'X-Firefly-Consent':'a'.repeat(64)});
   status.proof='live.'+status.proof;
   assert.deepEqual(await module.onlineConsent('hearts'),{'X-Firefly-Consent':'live.'+'a'.repeat(64)});
   await module.requireCustomUsername();await module.showKidSettings();assert.equal((await module.kidStatus()).username,true);
+  await module.setupKidLeaderboards();assert.equal(operation,'leaderboards');
   status={...status,username:false};
   await assert.rejects(module.onlineConsent('profile'),/Custom usernames/);
   await assert.rejects(module.requireCustomUsername(),/Custom usernames/);

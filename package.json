@@ -49,7 +49,9 @@
       "aws-leaderboard/src/kid-core.mjs",
       "aws-leaderboard/src/kid-consent.mjs",
       "aws-leaderboard/src/consent-store.mjs",
-      "web/kid-bridge.js"
+      "web/kid-bridge.js",
+      "web/onboarding.js",
+      "web/celebrations.js"
     ],
     "reporter": [
       "text",

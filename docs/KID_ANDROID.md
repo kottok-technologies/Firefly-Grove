@@ -47,3 +47,25 @@ Debug compilation, Android lint and JVM unit tests passed. JavaScript coverage w
 2. In Secrets Manager, set its plaintext value to the raw Kai `kgs_live_…` server key. Keep the existing test secret for development. Terraform stores only secret metadata.
 3. Deploy the reviewed leaderboard plan. Lambda reads the live key from `KID_SECRET_KEY` when injected by the server environment, or resolves `KID_LIVE_SECRET_ARN` from Secrets Manager in AWS. Only live credentials select that loader. A store build from before this change needs rebuilding to send the live credential prefix.
 4. Test the store build on a device signed with a certificate registered in Kai. Review the legacy-client migration before enabling global live enforcement.
+# First-launch onboarding and optional rankings
+
+The native welcome screen explains why age is requested before showing k-ID's
+age selector. Existing sessions skip this introduction. The packaged game is
+still created only from k-ID's PASS slot; k-ID's required age/guardian decisions
+are never bypassed.
+
+New players then choose a nickname (or retain a generated one when custom names
+are not permitted) and choose whether to join online leaderboards. Joining opens
+the native k-ID settings with guidance for both Leaderboards and rankings and
+Public profile. Verification methods and any guardian email flow remain owned
+by k-ID and the Kai product configuration; the game does not collect email or
+implement its own age proof. A pending online setup can be finished later from
+Settings. k-ID may require guardian approval in the initial age step as well,
+depending on its policy for the player.
+
+The player's explicit online-ranking preference gates registration, score uploads,
+and leaderboard/reward requests. Permission flags alone do not complete setup:
+both permissions and a server-issued consent proof are required. The existing
+native and backend authorization checks remain in force. The opt-in/out choice
+and completed setup flag are included in cloud saves. Returning players keep
+their progress and can manage setup from Settings.

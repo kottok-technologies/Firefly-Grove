@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -13,6 +14,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -34,17 +37,25 @@ class KidGate(private val activity: ComponentActivity) {
         0,
     )
     private val claims = KidClaims(activity, prefs, live) { activity.runOnUiThread { notifyPermissions() } }
+    private var introduced by mutableStateOf(
+        prefs.getBoolean("introduced", false) || prefs.contains("sessionId") || prefs.contains("challengeId")
+    )
     private var settings by mutableStateOf(false)
+    private var leaderboardSetup by mutableStateOf(false)
     private var reset by mutableIntStateOf(0)
     private var refresh by mutableIntStateOf(0)
-    private var passed = false
+    private var passed by mutableStateOf(false)
     private var permissions = emptyMap<PermissionName, Boolean>()
     private var web: WebView? = null
 
     fun install(factory: Supplier<View>) {
         activity.setContent {
-            MaterialTheme {
-                key(reset) {
+            MaterialTheme(colorScheme = lightColorScheme(
+                primary = Color(0xff355b45), onPrimary = Color(0xfffffdf3),
+                secondary = Color(0xff70865b), background = Color(0xfff7f8f2),
+                surface = Color(0xfff7f8f2), onSurface = Color(0xff294d3e),
+            )) {
+                if (!introduced) Welcome() else key(reset) {
                     KIDCoreProvider(
                         publishableKey = publishableKey,
                         baseUrl = baseUrl,
@@ -94,6 +105,16 @@ class KidGate(private val activity: ComponentActivity) {
                                 }
                             }
                             Box(Modifier.fillMaxSize().background(Color(0xfff7f8f2))) {
+                              Column(Modifier.fillMaxSize()) {
+                                if (!passed) {
+                                    Column(Modifier.safeDrawingPadding().padding(horizontal = 28.dp, vertical = 20.dp)) {
+                                        Text("STEP 1 OF 3 · YOUR AGE", style = MaterialTheme.typography.labelMedium)
+                                        Text("A grove that fits you", style = MaterialTheme.typography.headlineSmall)
+                                        Spacer(Modifier.height(8.dp))
+                                        Text("Your age helps k-ID choose privacy settings for you. It is not shown on your player profile.")
+                                    }
+                                }
+                                Box(Modifier.weight(1f)) {
                                 KIDAgeGate(
                                     modifier = Modifier.fillMaxSize().statusBarsPadding().imePadding()
                                         .padding(24.dp).verticalScroll(rememberScrollState()),
@@ -110,15 +131,22 @@ class KidGate(private val activity: ComponentActivity) {
                                         }
                                         AndroidView(factory = { factory.get() }, modifier = Modifier.fillMaxSize())
                                         if (settings) {
-                                            BackHandler { settings = false; refresh++ }
+                                            BackHandler { finishSettings() }
                                             Column(Modifier.fillMaxSize().background(Color(0xfff7f8f2))
                                                 .safeDrawingPadding().padding(20.dp).verticalScroll(rememberScrollState())) {
-                                                Text("Privacy & permissions", style = MaterialTheme.typography.headlineSmall)
+                                                Text(if (leaderboardSetup) "Join the leaderboards" else "Privacy & permissions", style = MaterialTheme.typography.headlineSmall)
+                                                if (leaderboardSetup) {
+                                                    Spacer(Modifier.height(12.dp))
+                                                    Text("Turn on Leaderboards and rankings and Public profile below. k-ID handles verification and any grownup approval; it may ask for an email or another method for your age and location.")
+                                                    Text("You can return to the puzzles at any time and finish this later.")
+                                                    Spacer(Modifier.height(16.dp))
+                                                }
                                                 KIDSettingsProvider(
                                                     sessionId = session.sessionId ?: prefs.getString("sessionId", "")!!,
                                                     challengeId = prefs.getString("settingsChallengeId", null),
                                                     onChallenge = { prefs.edit().putString("settingsChallengeId", it).commit() },
                                                 ) { KIDSettings() }
+                                                if (!leaderboardSetup) {
                                                 Text("Online leaderboards require both Leaderboards and rankings and Public profile.")
                                                 KIDPermission(PermissionName.LEADERBOARD_AND_RANKINGS, fallback = { Text("Leaderboards and rankings is off.") }) { Text("Leaderboards and rankings is on.") }
                                                 KIDPermission(PermissionName.PUBLIC_PROFILE, fallback = { Text("Public profile is off.") }) { Text("Public profile is on.") }
@@ -127,10 +155,15 @@ class KidGate(private val activity: ComponentActivity) {
                                                 TextButton(onClick = {
                                                     prefs.edit().remove("sessionId").remove("challengeId").remove("settingsChallengeId").commit()
                                                     claims.reset()
-                                                    settings = false
+                                                    finishSettings()
                                                     reset++
                                                 }) { Text("Start a new age check") }
-                                                Button(onClick = { settings = false; refresh++ }) { Text("Back to game") }
+                                                } else {
+                                                    Spacer(Modifier.height(16.dp))
+                                                    val ready = session.permissions[PermissionName.LEADERBOARD_AND_RANKINGS] == true && session.permissions[PermissionName.PUBLIC_PROFILE] == true
+                                                    Text(if (ready) claims.message else "Finish the permissions above to join. You can return to setup and play while approval is pending.")
+                                                }
+                                                Button(onClick = { finishSettings() }, modifier = Modifier.fillMaxWidth()) { Text(if (leaderboardSetup) "Return to setup" else "Back to game") }
                                             }
                                         }
                                     },
@@ -139,12 +172,41 @@ class KidGate(private val activity: ComponentActivity) {
                                     fail = { GateMessage("Request not approved", "The request was declined or expired. You can try again.", true) },
                                     error = { GateMessage("Could not connect", "Check your connection and try again. Your saved game is safe.", true) },
                                 )
+                                }
+                              }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    @Composable private fun Welcome() {
+      CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+        Column(Modifier.fillMaxSize().background(Color(0xfff7f8f2)).safeDrawingPadding()
+            .padding(28.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.Center) {
+            Image(painterResource(R.drawable.ic_firefly), contentDescription = null, modifier = Modifier.size(72.dp))
+            Spacer(Modifier.height(24.dp))
+            Text("Welcome to Firefly Grove", style = MaterialTheme.typography.headlineLarge, fontFamily = FontFamily.Serif)
+            Spacer(Modifier.height(12.dp))
+            Text("A little logic. A little light. A few quick steps, then your first puzzle.")
+            Spacer(Modifier.height(28.dp))
+            Text("1. Your age", style = MaterialTheme.typography.titleMedium)
+            Text("Our privacy partner k-ID uses this to choose settings for you. A grownup may need to help.")
+            Spacer(Modifier.height(18.dp))
+            Text("2. Your nickname", style = MaterialTheme.typography.titleMedium)
+            Text("Keep a friendly generated name or choose your own when your settings allow it.")
+            Spacer(Modifier.height(18.dp))
+            Text("3. Leaderboards, if you like", style = MaterialTheme.typography.titleMedium)
+            Text("Choose whether to join online rankings. k-ID handles any extra verification. You can set this up later.")
+            Spacer(Modifier.height(28.dp))
+            Button(onClick = {
+                prefs.edit().putBoolean("introduced", true).commit()
+                introduced = true
+            }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text("Let's get started") }
+        }
+      }
     }
 
     @Composable private fun GateMessage(title: String, detail: String, retry: Boolean) {
@@ -165,7 +227,17 @@ class KidGate(private val activity: ComponentActivity) {
         web = view
         KidBridge.install(view, this)
     }
-    fun openSettings() { settings = true }
+    fun openSettings(forLeaderboards: Boolean = false) {
+        leaderboardSetup = forLeaderboards
+        web?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        settings = true
+    }
+    private fun finishSettings() {
+        settings = false
+        web?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        refresh++
+        notifyPermissions()
+    }
     fun isPassed(): Boolean = passed
     fun allowed(name: String): Boolean = passed && permissions[PermissionName(name)] == true
     fun proof(): String = if (passed) claims.proof() else ""
@@ -175,7 +247,7 @@ class KidGate(private val activity: ComponentActivity) {
     }
     fun close(): Boolean {
         if (!settings) return false
-        settings = false; refresh++
+        finishSettings()
         return true
     }
     fun destroy() { claims.destroy(); web = null; passed = false }

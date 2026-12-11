@@ -33,6 +33,7 @@ export async function onlineConsent(path){
   return {'X-Firefly-Consent':status.proof};
 }
 export async function showKidSettings(){if(bridge)await bridge.request('settings');}
+export async function setupKidLeaderboards(){if(bridge)await bridge.request('leaderboards');}
 export const hasKidSettings=!!bridge;
 
 export async function requireCustomUsername(){
