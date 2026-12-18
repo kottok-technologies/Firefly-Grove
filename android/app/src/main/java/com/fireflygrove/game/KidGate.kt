@@ -36,7 +36,10 @@ class KidGate(private val activity: ComponentActivity) {
         if (live) "firefly_kid_live" else "firefly_kid",
         0,
     )
-    private val claims = KidClaims(activity, prefs, live) { activity.runOnUiThread { notifyPermissions() } }
+    private var claimRevision by mutableIntStateOf(0)
+    private val claims = KidClaims(activity, prefs, live) {
+        activity.runOnUiThread { claimRevision++; notifyPermissions() }
+    }
     private var introduced by mutableStateOf(
         prefs.getBoolean("introduced", false) || prefs.contains("sessionId") || prefs.contains("challengeId")
     )
@@ -145,25 +148,34 @@ class KidGate(private val activity: ComponentActivity) {
                                                     sessionId = session.sessionId ?: prefs.getString("sessionId", "")!!,
                                                     challengeId = prefs.getString("settingsChallengeId", null),
                                                     onChallenge = { prefs.edit().putString("settingsChallengeId", it).commit() },
-                                                ) { KIDSettings() }
-                                                if (!leaderboardSetup) {
-                                                Text("Online leaderboards require both Leaderboards and rankings and Public profile.")
-                                                KIDPermission(PermissionName.LEADERBOARD_AND_RANKINGS, fallback = { Text("Leaderboards and rankings is off.") }) { Text("Leaderboards and rankings is on.") }
-                                                KIDPermission(PermissionName.PUBLIC_PROFILE, fallback = { Text("Public profile is off.") }) { Text("Public profile is on.") }
-                                                KIDPermission(PermissionName.CUSTOM_USERNAME, fallback = { Text("Custom usernames are off.") }) { Text("Custom usernames are enabled.") }
-                                                Text(claims.message)
-                                                TextButton(onClick = {
-                                                    prefs.edit().remove("sessionId").remove("challengeId").remove("settingsChallengeId").commit()
-                                                    claims.reset()
-                                                    finishSettings()
-                                                    reset++
-                                                }) { Text("Start a new age check") }
-                                                } else {
-                                                    Spacer(Modifier.height(16.dp))
-                                                    val ready = session.permissions[PermissionName.LEADERBOARD_AND_RANKINGS] == true && session.permissions[PermissionName.PUBLIC_PROFILE] == true
-                                                    Text(if (ready) claims.message else "Finish the permissions above to join. You can return to setup and play while approval is pending.")
+                                                ) {
+                                                    val currentSettings = useKIDPermissionSettings()
+                                                    val proofReady = remember(claimRevision) { claims.proof().isNotEmpty() }
+                                                    val ready = currentSettings.isLoaded &&
+                                                        currentSettings.permissions.any { it.permissionName == PermissionName.LEADERBOARD_AND_RANKINGS && it.enabled } &&
+                                                        currentSettings.permissions.any { it.permissionName == PermissionName.PUBLIC_PROFILE && it.enabled } &&
+                                                        proofReady
+                                                    KIDSettings()
+                                                    if (!leaderboardSetup) {
+                                                        Text("Online leaderboards require both Leaderboards and rankings and Public profile.")
+                                                        KIDPermission(PermissionName.LEADERBOARD_AND_RANKINGS, fallback = { Text("Leaderboards and rankings is off.") }) { Text("Leaderboards and rankings is on.") }
+                                                        KIDPermission(PermissionName.PUBLIC_PROFILE, fallback = { Text("Public profile is off.") }) { Text("Public profile is on.") }
+                                                        KIDPermission(PermissionName.CUSTOM_USERNAME, fallback = { Text("Custom usernames are off.") }) { Text("Custom usernames are enabled.") }
+                                                        Text(claims.message)
+                                                        TextButton(onClick = {
+                                                            prefs.edit().remove("sessionId").remove("challengeId").remove("settingsChallengeId").commit()
+                                                            claims.reset()
+                                                            finishSettings()
+                                                            reset++
+                                                        }) { Text("Start a new age check") }
+                                                    } else {
+                                                        Spacer(Modifier.height(16.dp))
+                                                        Text(if (ready) claims.message else "Finish the permissions above to join. You can return to setup and play while approval is pending.")
+                                                    }
+                                                    Button(onClick = { finishSettings() }, modifier = Modifier.fillMaxWidth()) {
+                                                        Text(if (leaderboardSetup) { if (ready) "Play now" else "Return to setup" } else "Back to game")
+                                                    }
                                                 }
-                                                Button(onClick = { finishSettings() }, modifier = Modifier.fillMaxWidth()) { Text(if (leaderboardSetup) "Return to setup" else "Back to game") }
                                             }
                                         }
                                     },

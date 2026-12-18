@@ -13,6 +13,8 @@ import com.google.android.gms.games.SnapshotsClient;
 import com.google.android.gms.games.snapshot.Snapshot;
 import com.google.android.gms.games.snapshot.SnapshotContents;
 import com.google.android.gms.games.snapshot.SnapshotMetadataChange;
+import com.google.android.gms.common.api.CommonStatusCodes;
+import com.google.android.gms.tasks.Task;
 import com.google.android.gms.tasks.Tasks;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -22,6 +24,7 @@ import java.util.Collections;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Callable;
 
 /** Private Play Games snapshots. No arbitrary Java object is exposed to scripts. */
 final class PlayGamesCloud {
@@ -97,14 +100,24 @@ final class PlayGamesCloud {
         }
     }
     private SnapshotsClient snapshots() { return PlayGames.getSnapshotsClient(activity); }
+    private <T> Task<T> stage(CloudFailure.Step step, Callable<Task<T>> operation) {
+        try {
+            return operation.call().continueWithTask(task -> {
+                if (task.isSuccessful()) return Tasks.forResult(task.getResult());
+                return Tasks.forException(task.isCanceled() ? CloudFailure.status(step, CommonStatusCodes.CANCELED)
+                    : CloudFailure.from(step, task.getException()));
+            });
+        } catch (Exception error) { return Tasks.forException(CloudFailure.from(step, error)); }
+    }
     private void finishForCurrentAccount(String operation, String data, JavaScriptReplyProxy proxy, String id) {
         final int requestEpoch = epoch;
         final String accountId = session.accountId;
         // Account settings can change while a save-choice dialog is open.
         // Recheck before writing, resolving a conflict, or enabling cloud sync.
-        PlayGames.getGamesSignInClient(activity).isAuthenticated().continueWithTask(auth -> {
-            if (!auth.isSuccessful() || !auth.getResult().isAuthenticated()) return Tasks.forException(new IllegalStateException("Sign in required"));
-            return PlayGames.getPlayersClient(activity).getCurrentPlayer();
+        stage(CloudFailure.Step.SIGN_IN, () -> PlayGames.getGamesSignInClient(activity).isAuthenticated()).continueWithTask(auth -> {
+            if (!auth.isSuccessful()) return Tasks.forException(auth.getException());
+            if (!auth.getResult().isAuthenticated()) return Tasks.forException(CloudFailure.status(CloudFailure.Step.SIGN_IN, CommonStatusCodes.SIGN_IN_REQUIRED));
+            return stage(CloudFailure.Step.PROFILE, () -> PlayGames.getPlayersClient(activity).getCurrentPlayer());
         }).addOnSuccessListener(player -> {
             if (!current(requestEpoch)) return;
             if (!accountId.equals(player.getPlayerId())) {
@@ -116,20 +129,22 @@ final class PlayGamesCloud {
             } catch (JSONException | IllegalArgumentException invalid) {
                 busy = false;fail(proxy, id, "The cloud save request expired or was invalid. Your device save is safe.");
             }
-        }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id));
+        }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id, CloudFailure.Step.SIGN_IN, error));
     }
     private void open(boolean interactive, JavaScriptReplyProxy proxy, String id) {
         discardSession(); final int requestEpoch = ++epoch;
-        PlayGames.getGamesSignInClient(activity).isAuthenticated().continueWithTask(task -> {
+        stage(CloudFailure.Step.SIGN_IN, () -> PlayGames.getGamesSignInClient(activity).isAuthenticated()).continueWithTask(task -> {
             if (task.isSuccessful() && task.getResult().isAuthenticated()) return Tasks.forResult(true);
-            if (!interactive) return Tasks.forException(new IllegalStateException("Sign in required"));
-            return PlayGames.getGamesSignInClient(activity).signIn().continueWith(signed -> {
-                if (!signed.isSuccessful() || !signed.getResult().isAuthenticated()) throw new IllegalStateException("Sign in cancelled");
-                return true;
+            if (!interactive) return Tasks.forException(task.isSuccessful()
+                ? CloudFailure.status(CloudFailure.Step.SIGN_IN, CommonStatusCodes.SIGN_IN_REQUIRED) : task.getException());
+            return stage(CloudFailure.Step.SIGN_IN, () -> PlayGames.getGamesSignInClient(activity).signIn()).continueWithTask(signed -> {
+                if (!signed.isSuccessful()) return Tasks.forException(signed.getException());
+                if (!signed.getResult().isAuthenticated()) return Tasks.forException(CloudFailure.status(CloudFailure.Step.SIGN_IN, CommonStatusCodes.CANCELED));
+                return Tasks.forResult(true);
             });
         }).continueWithTask(auth -> {
-            if (!auth.isSuccessful()) return Tasks.forException(new IllegalStateException("Sign in required"));
-            return PlayGames.getPlayersClient(activity).getCurrentPlayer();
+            if (!auth.isSuccessful()) return Tasks.forException(auth.getException());
+            return stage(CloudFailure.Step.PROFILE, () -> PlayGames.getPlayersClient(activity).getCurrentPlayer());
         }).addOnSuccessListener(player -> {
             if (!current(requestEpoch)) return;
             playerId = player.getPlayerId(); playerName = player.getDisplayName();
@@ -138,18 +153,18 @@ final class PlayGamesCloud {
                 preferences.edit().putBoolean("enabled", false).apply(); busy = false;
                 fail(proxy, id, "The Play Games account changed. Link it again in Settings to choose your save."); return;
             }
-            snapshots().open(SLOT, true, SnapshotsClient.RESOLUTION_POLICY_MANUAL)
+            stage(CloudFailure.Step.OPEN, () -> snapshots().open(SLOT, true, SnapshotsClient.RESOLUTION_POLICY_MANUAL))
                 .addOnSuccessListener(result -> {
                     if (!current(requestEpoch)) { discardResult(result); return; }
                     deliver(result, requestEpoch, proxy, id);
-                }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id));
-        }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id));
+                }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id, CloudFailure.Step.OPEN, error));
+        }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id, CloudFailure.Step.SIGN_IN, error));
     }
     private boolean current(int requestEpoch) { return !destroyed && kid.isPassed() && requestEpoch == epoch; }
-    private void requestFailed(int requestEpoch, JavaScriptReplyProxy proxy, String id) {
+    private void requestFailed(int requestEpoch, JavaScriptReplyProxy proxy, String id, CloudFailure.Step step, Exception error) {
         if (!current(requestEpoch)) return;
         busy = false; discardSession();
-        fail(proxy, id, "Google Play could not connect. Check your connection and Play Games account, then retry. Your device save is safe.");
+        fail(proxy, id, CloudFailure.from(step, error).userMessage());
     }
     private String contents(Snapshot snapshot) throws Exception {
         byte[] bytes = snapshot.getSnapshotContents().readFully();
@@ -165,7 +180,7 @@ final class PlayGamesCloud {
         }).addOnSuccessListener(data -> {
             if (!current(requestEpoch)) return;
             busy = false; reply(proxy, id, data);
-        }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id));
+        }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id, CloudFailure.Step.READ, error));
     }
     private void write(String data, JavaScriptReplyProxy proxy, String id) throws JSONException {
         byte[] bytes = data.getBytes(StandardCharsets.UTF_8);
@@ -182,27 +197,27 @@ final class PlayGamesCloud {
         }).addOnSuccessListener(output -> {
             if (!current(requestEpoch)) return;
             if (writing.result.isConflict()) {
-                snapshots().resolveConflict(writing.result.getConflict().getConflictId(), writing.primary().getMetadata().getSnapshotId(), change, output)
+                stage(CloudFailure.Step.RESOLVE, () -> snapshots().resolveConflict(writing.result.getConflict().getConflictId(), writing.primary().getMetadata().getSnapshotId(), change, output))
                     .addOnSuccessListener(result -> {
                         if (!current(requestEpoch)) { discardResult(result); return; }
                         session = null;
                         if (result.isConflict()) deliver(result, requestEpoch, proxy, id);
-                        else snapshots().discardAndClose(result.getData()).addOnSuccessListener(ignored -> completed(requestEpoch, proxy, id))
-                            .addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id));
-                    }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id));
+                        else stage(CloudFailure.Step.CLOSE, () -> snapshots().discardAndClose(result.getData())).addOnSuccessListener(ignored -> completed(requestEpoch, proxy, id))
+                            .addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id, CloudFailure.Step.CLOSE, error));
+                    }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id, CloudFailure.Step.RESOLVE, error));
             } else {
-                snapshots().commitAndClose(writing.primary(), change).addOnSuccessListener(metadata -> {
+                stage(CloudFailure.Step.WRITE, () -> snapshots().commitAndClose(writing.primary(), change)).addOnSuccessListener(metadata -> {
                     if (!current(requestEpoch)) return;
                     session = null; completed(requestEpoch, proxy, id);
-                }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id));
+                }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id, CloudFailure.Step.WRITE, error));
             }
-        }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id));
+        }).addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id, CloudFailure.Step.WRITE, error));
     }
     private void adopt(JavaScriptReplyProxy proxy, String id) throws JSONException {
         if (session.result.isConflict()) throw new JSONException("Choose a conflict winner before adopting");
         final int requestEpoch = epoch; Snapshot snapshot = session.primary(); session = null;
-        snapshots().discardAndClose(snapshot).addOnSuccessListener(ignored -> completed(requestEpoch, proxy, id))
-            .addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id));
+        stage(CloudFailure.Step.CLOSE, () -> snapshots().discardAndClose(snapshot)).addOnSuccessListener(ignored -> completed(requestEpoch, proxy, id))
+            .addOnFailureListener(error -> requestFailed(requestEpoch, proxy, id, CloudFailure.Step.CLOSE, error));
     }
     private void completed(int requestEpoch, JavaScriptReplyProxy proxy, String id) {
         if (!current(requestEpoch)) return;
@@ -211,9 +226,9 @@ final class PlayGamesCloud {
     }
     private void discardResult(SnapshotsClient.DataOrConflict<Snapshot> result) {
         if (result.isConflict()) {
-            snapshots().discardAndClose(result.getConflict().getSnapshot());
-            snapshots().discardAndClose(result.getConflict().getConflictingSnapshot());
-        } else snapshots().discardAndClose(result.getData());
+            stage(CloudFailure.Step.CLOSE, () -> snapshots().discardAndClose(result.getConflict().getSnapshot()));
+            stage(CloudFailure.Step.CLOSE, () -> snapshots().discardAndClose(result.getConflict().getConflictingSnapshot()));
+        } else stage(CloudFailure.Step.CLOSE, () -> snapshots().discardAndClose(result.getData()));
     }
     private void discardSession() { if (session != null) { discardResult(session.result); session = null; } }
     void destroy() { destroyed = true; epoch++; discardSession(); io.shutdown(); }

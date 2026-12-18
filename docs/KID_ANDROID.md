@@ -69,3 +69,5 @@ both permissions and a server-issued consent proof are required. The existing
 native and backend authorization checks remain in force. The opt-in/out choice
 and completed setup flag are included in cloud saves. Returning players keep
 their progress and can manage setup from Settings.
+
+The optional leaderboard setup footer reads the live settings-provider permissions. Its button changes from **Return to setup** to **Play now** once both ranking/public-profile permissions are enabled and the backend has accepted the consent claim. Claim callbacks also trigger recomposition, so successful verification while the screen stays open updates the label. Normal privacy settings retain **Back to game**.

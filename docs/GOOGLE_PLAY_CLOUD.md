@@ -44,12 +44,23 @@ The versioned envelope is capped at 2,500,000 UTF-8 bytes. Invalid/future format
 
 ## Required live tests after Console configuration
 
+### Diagnosing a connection failure
+
+The native bridge preserves the failing step and Google's numeric status code instead of reducing sign-in, player lookup, snapshot opening, and save failures to the same connection message. Raw SDK exception text, player IDs, tokens, and save contents are not displayed or logged. Synchronous SDK failures are also returned through the bridge; a disabled Saved Games feature receives a specific message.
+
+For configuration errors (10, 26508, 26509), check the project ID and the Android credential for the **installed build's** package and SHA-1. The sideload upload certificate and Play App Signing certificate can differ. For 26507, check game/tester access; for 26703, complete Google's account-consent flow. An `open` failure means sign-in and player lookup have already succeeded: check Saved Games activation and the reported snapshot code before changing sign-in settings. Codes are defined in [GamesClientStatusCodes](https://developers.google.com/android/reference/com/google/android/gms/games/GamesClientStatusCodes).
+
+The build-31 report contains only the former generic message. Its actual failure remains unconfirmed until a device log or the improved step/code is available. Do not clear the app's saved data as a troubleshooting step.
+
+### Test scenarios
+
 - Install a configured release on two devices with Google Play services, the matching signing credential, and an authorized tester account. A build that merely compiles with a dummy ID does not establish authentication.
 - Play as a guest, change username/settings, finish levels, spend tools, then link. Confirm the backup and original profile ID.
 - After linking, force-stop and relaunch with an eligible Play Games account and a connection. Confirm Google's welcome appears during launch before watching an ad. Stop cloud saves and repeat: a guest launch must not initialize Play Games. Google's SDK controls whether it displays a banner for a particular authentication attempt.
 - Link the same Play Games account on device two. Choose the cloud save and confirm board notes, tools, settings, completed levels, daily bests, player ID and historical rankings. Confirm a new AWS player is not registered for the restored production profile.
 - Change different progress on both devices, including offline play. Reconnect and confirm an explicit save choice, no combined balances, and no silent replacement. Test SDK-returned concurrent conflicts and retry after an interruption.
 - Cancel Google authentication and save selection. Try an unavailable network, interrupted commit and background/foreground cycle. Confirm local play and the last device save remain usable.
+- Confirm failures identify the correct sign-in/profile/open/read/write/resolve/close step and preserve Google's code. Cancelled sign-in must not be described as an internet problem.
 - Switch the OS Play Games account while linked. Confirm automatic and manual sync refuse to copy the previous account's save until linking again. Stop cloud saving and confirm the backup is retained.
 - Test a fresh install restored from cloud through the Play testing track as well as sideloading if that distribution is supported. Keep signing keys stable; never clear a tester's only device save just to test recovery.
 
