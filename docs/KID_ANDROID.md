@@ -10,7 +10,7 @@ Declared capabilities: leaderboard-and-rankings, public-profile (public display 
 
 Private native preferences retain sessionId and challengeId across process restarts; settings requests keep a separate settingsChallengeId. The native preferences are outside game/cloud saves and Android backup is disabled. No DOB or parent email is copied into the game's save.
 
-Settings → Privacy & permissions opens KIDSettings inside KIDSettingsProvider under the same core provider. KIDPermission displays capability status; the game bridge checks live SDK permissions for online actions and username edits. Play Games initialization moved out of Application startup and happens on cloud access after the gate. Private Google backup has no matching capability in this SDK catalog; it is not mapped to an unrelated chat/purchase permission. Google eligibility still applies.
+Settings → Privacy & permissions opens KIDSettings inside KIDSettingsProvider under the same core provider. KIDPermission displays capability status; the game bridge checks live SDK permissions for online actions and username edits. Guests initialize Play Games on explicit cloud access after the gate. Previously linked players initialize it at Application startup so Google's welcome appears on launch; snapshot reads and writes still require the current age gate to pass. Private Google backup has no matching capability in this SDK catalog; it is not mapped to an unrelated chat/purchase permission. Google eligibility still applies.
 
 ## Backend claim boundary
 
