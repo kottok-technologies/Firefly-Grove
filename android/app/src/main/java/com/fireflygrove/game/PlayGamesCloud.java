@@ -28,7 +28,6 @@ final class PlayGamesCloud {
     private static final String SLOT = "firefly-grove-progress-v1";
     private final Activity activity;
     private final KidGate kid;
-    private boolean initialized;
     private final SharedPreferences preferences;
     private final ExecutorService io = Executors.newSingleThreadExecutor();
     private final boolean configured;
@@ -85,7 +84,7 @@ final class PlayGamesCloud {
             }
             if (!configured) { fail(proxy, id, "Google Play cloud saves are not configured for this build."); return; }
             if (!kid.isPassed()) { fail(proxy, id, "Complete the age check before linking Google Play."); return; }
-            if (!initialized) { com.google.android.gms.games.PlayGamesSdk.initialize(activity.getApplication()); initialized = true; }
+            ((FireflyApplication) activity.getApplication()).initializePlayGames();
             if (busy) { fail(proxy, id, "A cloud save request is already running. Please wait."); return; }
             busy = true;
             if (operation.equals("read")) open(request.optBoolean("interactive"), proxy, id);
