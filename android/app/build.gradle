@@ -87,6 +87,11 @@ tasks.configureEach { task ->
     }
 }
 dependencies {
+    constraints {
+        implementation('androidx.fragment:fragment:1.9.2') {
+            because 'Play services requests outdated Fragment 1.1.0, flagged by Google Play SDK Index.'
+        }
+    }
     implementation 'com.k-id:core-ui:1.0.0'
     implementation 'androidx.activity:activity-compose:1.10.1'
     implementation platform('androidx.compose:compose-bom:2026.11.01')
