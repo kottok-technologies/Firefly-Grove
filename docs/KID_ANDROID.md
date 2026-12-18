@@ -10,7 +10,7 @@ Declared capabilities: leaderboard-and-rankings, public-profile (public display 
 
 Private native preferences retain sessionId and challengeId across process restarts; settings requests keep a separate settingsChallengeId. The native preferences are outside game/cloud saves and Android backup is disabled. No DOB or parent email is copied into the game's save.
 
-Settings â†’ Privacy & permissions opens KIDSettings inside KIDSettingsProvider under the same core provider. KIDPermission displays capability status; the game bridge checks live SDK permissions for online actions and username edits. Guests initialize Play Games on explicit cloud access after the gate. Previously linked players initialize it at Application startup so Google's welcome appears on launch; snapshot reads and writes still require the current age gate to pass. Private Google backup has no matching capability in this SDK catalog; it is not mapped to an unrelated chat/purchase permission. Google eligibility still applies.
+Settings → Privacy & permissions opens KIDSettings inside KIDSettingsProvider under the same core provider. KIDPermission displays capability status; the game bridge checks live SDK permissions for online actions and username edits. Guests initialize Play Games on explicit cloud access after the gate. Previously linked players initialize it at Application startup so Google's welcome appears on launch; snapshot reads and writes still require the current age gate to pass. Private Google backup has no matching capability in this SDK catalog; it is not mapped to an unrelated chat/purchase permission. Google eligibility still applies.
 
 ## Backend claim boundary
 
@@ -33,7 +33,7 @@ Terraform changes are prepared, **not applied**:
 3. Deploy the reviewed leaderboard Terraform plan. Lambda resolves KID_SECRET_ARN through Secrets Manager for test requests and KID_LIVE_SECRET_ARN for live requests. A server-only environment override uses KID_TEST_SECRET_KEY for test mode or KID_SECRET_KEY for live mode. The browser preview local server has no consent integration. The test secret must contain a test key. The store client uses the separate live secret and live API.
 4. Test a configured, connected Android development build with synthetic adult/child scenarios: approval, denial, prohibition, timeout, restart while pending, restart with a session, permission changes, offline/reconnect, expired claim, missing key and account/cloud restoration. No end-to-end Kai test has been reported yet.
 5. `kid_enforce` defaults to false for existing APK compatibility. Requests carrying X-Firefly-Consent always undergo server authorization. Headerless legacy clients and test consent remain supported during rollout. Enabling kid_enforce requires live consent for protected online actions. **This is a staged test integration, not full production consent enforcement.**
-6. Before all-ages release: configure the backend for live Kai claims and provision the live server key separately from the test key; set the live productâ€™s Terms of Service and Privacy Policy URLs in Kai; publish a privacy policy describing actual k-ID processing; register Play app-signing and sideload signing SHA-256 certificates; finish old-client migration/global enforcement, public-data revocation/deletion behavior, private cloud consent treatment and account eligibility review; test provider availability and current Families requirements. Ads remain parked.
+6. Before all-ages release: configure the backend for live Kai claims and provision the live server key separately from the test key; set the live product’s Terms of Service and Privacy Policy URLs in Kai; publish a privacy policy describing actual k-ID processing; register Play app-signing and sideload signing SHA-256 certificates; finish old-client migration/global enforcement, public-data revocation/deletion behavior, private cloud consent treatment and account eligibility review; test provider availability and current Families requirements. Ads remain parked.
 
 No new version bump, signed release APK/AAB, AWS apply or advertising rollout is part of this source change.
 
@@ -44,7 +44,7 @@ Debug compilation, Android lint and JVM unit tests passed. JavaScript coverage w
 ## Activate live claims
 
 1. Apply the reviewed bootstrap plan to create the encrypted Secrets Manager entry `firefly-grove-production-kid-live` in us-east-1 and allow the Lambda runtime boundary to read it.
-2. In Secrets Manager, set its plaintext value to the raw Kai `kgs_live_â€¦` server key. Keep the existing test secret for development. Terraform stores only secret metadata.
+2. In Secrets Manager, set its plaintext value to the raw Kai `kgs_live_…` server key. Keep the existing test secret for development. Terraform stores only secret metadata.
 3. Deploy the reviewed leaderboard plan. Lambda reads the live key from `KID_SECRET_KEY` when injected by the server environment, or resolves `KID_LIVE_SECRET_ARN` from Secrets Manager in AWS. Only live credentials select that loader. A store build from before this change needs rebuilding to send the live credential prefix.
 4. Test the store build on a device signed with a certificate registered in Kai. Review the legacy-client migration before enabling global live enforcement.
 # First-launch onboarding and optional rankings

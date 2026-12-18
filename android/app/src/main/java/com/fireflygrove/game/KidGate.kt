@@ -111,7 +111,7 @@ class KidGate(private val activity: ComponentActivity) {
                               Column(Modifier.fillMaxSize()) {
                                 if (!passed) {
                                     Column(Modifier.safeDrawingPadding().padding(horizontal = 28.dp, vertical = 20.dp)) {
-                                        Text("STEP 1 OF 3 Ã‚Â· YOUR AGE", style = MaterialTheme.typography.labelMedium)
+                                        Text("STEP 1 OF 3 · YOUR AGE", style = MaterialTheme.typography.labelMedium)
                                         Text("A grove that fits you", style = MaterialTheme.typography.headlineSmall)
                                         Spacer(Modifier.height(8.dp))
                                         Text("Your age helps k-ID choose privacy settings for you. It is not shown on your player profile.")
