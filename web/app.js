@@ -586,16 +586,16 @@ void cloud.initialize();
 $('settings').onclick=showSettings;
 $('cloud-attention').onclick=()=>{showSettings();cloud.showChoices();};
 document.addEventListener('firefly-pause',()=>{nativePaused=true;celebrations.clear();cancelTap();cancelDrag();save();tick=Date.now();stopIdle();finishCellMotion();if(!restoringCloud)void cloud.flush();});
-document.addEventListener('firefly-resume',()=>{nativePaused=false;tick=Date.now();updateTime();scheduleIdle();void onboarding?.refresh();if(!restoringCloud){void cloud.flush();void syncHearts();}});
+document.addEventListener('firefly-resume',()=>{nativePaused=false;tick=Date.now();updateTime();scheduleIdle();void onboarding?.refresh();if(!restoringCloud){void cloud.flush();void syncHearts();void collectRewards();}});
 setInterval(()=>{const now=Date.now();if(mode==='journey'&&isPlaying&&!nativePaused&&game&&!busy&&!game.completed&&game.lives>0&&!document.hidden&&!modal.open){game.elapsed+=Math.min(2,Math.floor((now-tick)/1000));updateTime();if(game.elapsed%10===0)save();}tick=now;},1000);
 setInterval(()=>{if(mode==='daily'&&isPlaying&&game&&!busy&&!document.hidden)updateTime();},100);
 setInterval(()=>{if(!isPlaying)renderHome();},30000);
-document.addEventListener('visibilitychange',()=>{cancelTap();cancelDrag();save();tick=Date.now();if(document.hidden){celebrations.clear();stopIdle();finishCellMotion();if(!restoringCloud)void cloud.flush();}else{renderHome();updateTime();scheduleIdle();void syncHearts();}});
+document.addEventListener('visibilitychange',()=>{cancelTap();cancelDrag();save();tick=Date.now();if(document.hidden){celebrations.clear();stopIdle();finishCellMotion();if(!restoringCloud)void cloud.flush();}else{renderHome();updateTime();scheduleIdle();void syncHearts();void collectRewards();}});
 render();save();
 onboarding=createOnboarding({root:$('onboarding-screen'),state,profile:profiles.profile,native:hasKidSettings,status:kidStatus,
   animate:element=>motion.enter(element),
   rename:async name=>{await requireCustomUsername();return profiles.rename(name);},verify:setupKidLeaderboards,persist:save,
-  onFinished:enabled=>{renderHome();if(!isPlaying)$('play').focus();if(enabled){profiles.ensureOnline().catch(()=>{});void syncHearts();}}
+  onFinished:enabled=>{renderHome();if(!isPlaying)$('play').focus();if(enabled){profiles.ensureOnline().catch(()=>{});void syncHearts();void collectRewards(true);}}
 });
 onboarding.start();
 if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
@@ -634,7 +634,7 @@ async function showPlacementRewards(day=new Date(Date.now()-86400000).toISOStrin
   if(!onlineAllowed()){close();onboarding.online(()=>showPlacementRewards(day));return;}
   dialog('placementRewards');
   const date=$('prize-day'),entries=$('prize-entries');date.value=day;date.max=dailyKey();date.min=new Date(Date.now()-90*86400000).toISOString().slice(0,10);
-  date.onchange=()=>showPlacementRewards(date.value);$('prize-refresh').onclick=()=>showPlacementRewards(day);
+  date.onchange=()=>showPlacementRewards(date.value);$('prize-refresh').onclick=async()=>{await collectRewards(true);await showPlacementRewards(day);};
   try{
     await profiles.ensureOnline();
     if(!entries.isConnected)return;
@@ -645,8 +645,27 @@ function addPlacementLink(day){
   const button=document.createElement('button');button.className='secondary';button.textContent='Placement rewards for this date';button.onclick=()=>showPlacementRewards(day);$('modal-content').append(button);
 }
 
-if(LEADERBOARD_ORIGIN&&onlineAllowed()){profiles.ensureOnline().catch(()=>{});void syncHearts();}
-window.addEventListener('online',()=>{if(LEADERBOARD_ORIGIN&&onlineAllowed()){profiles.ensureOnline().catch(()=>{});void syncHearts();}});
+let collectingRewards=null;
+function collectRewards(force=false){
+  if(collectingRewards)return collectingRewards;
+  const canContinue=()=>!restoringCloud&&!nativePaused&&!document.hidden&&!onboarding?.active&&onlineAllowed();
+  if(!LEADERBOARD_ORIGIN||!canContinue())return;
+  collectingRewards=(async()=>{
+    try{
+      await profiles.ensureOnline();
+      const result=await prizes.collect({canContinue,force});
+      if(!canContinue()||result.profileId!==profiles.profile.id||!result.added.length)return;
+      renderHome();$('hints').textContent=state.hints;$('reveals').textContent=state.reveals;
+      const hints=result.added.reduce((sum,receipt)=>sum+receipt.hints,0),reveals=result.added.reduce((sum,receipt)=>sum+receipt.reveals,0);
+      const text=`Leaderboard rewards added: +${hints} hints and +${reveals} reveals from ${result.added.length} daily ${result.added.length===1?'placement':'placements'}.`;
+      $('placement-notice').textContent=text;$('placement-notice').hidden=false;
+      if(!modal.open&&!lesson)message(text,true);
+    }catch{/* Offline or unavailable permissions leave rewards available for retry. */}
+  })().finally(()=>{collectingRewards=null;});
+  return collectingRewards;
+}
+if(LEADERBOARD_ORIGIN&&onlineAllowed()){profiles.ensureOnline().catch(()=>{});void syncHearts();void collectRewards();}
+window.addEventListener('online',()=>{if(LEADERBOARD_ORIGIN&&onlineAllowed()){profiles.ensureOnline().catch(()=>{});void syncHearts();void collectRewards();}});
 async function syncHearts(){
   if(restoringCloud||!onlineAllowed())return;
   await hearts.flush();
@@ -691,5 +710,5 @@ async function showHeartsLeaderboard(day=dailyKey()){
 document.addEventListener('firefly-permissions',()=>{
   void onboarding?.refresh();
   if($('profile-save')&&hasKidSettings)void kidStatus().then(status=>{if($('profile-save'))$('profile-save').disabled=$('race-name').disabled=!status.username;}).catch(()=>{});
-  if(!restoringCloud)void syncHearts();
+  if(!restoringCloud){void syncHearts();void collectRewards();}
 });

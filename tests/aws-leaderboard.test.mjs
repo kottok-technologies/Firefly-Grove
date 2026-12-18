@@ -4,6 +4,7 @@ import {createHandler,hash,normalizeName,validateFinds} from '../aws-leaderboard
 import {createDailyGame} from '../web/daily.js';
 import {createGame,isTarget} from '../web/engine.js';
 import {validateJourneyCompletion} from '../aws-leaderboard/src/journey.mjs';
+import {ConsentError} from '../aws-leaderboard/src/kid-core.mjs';
 
 const day='2026-10-27',finds=createDailyGame(day).solution.map((column,row)=>row*8+column);
 function fixture(){
@@ -24,6 +25,9 @@ function fixture(){
   const prizes=new Map();
   store.getPlacementReward=async(id,board,date)=>prizes.get(id+board+date)||null;
   store.savePlacementReward=async(id,receipt)=>{const key=id+receipt.board+receipt.day;if(!prizes.has(key))prizes.set(key,receipt);return prizes.get(key);};
+  store.placementCandidates=async(id,entries)=>entries.map(({board,day:date})=>({board,day:date,
+    mine:(board==='hearts'?heartScores:scores).get(date+id),receipt:prizes.get(id+board+date)
+  })).filter(entry=>entry.mine||entry.receipt);
   store.placementRank=async(board,date,id)=>(await (board==='hearts'?store.heartsBoard(date,id):store.board(date,id))).mine?.rank||null;
   store.standing=async(board,date,id)=>{const {entries:_entries,...standing}=await (board==='hearts'?store.heartsBoard(date,id):store.board(date,id));return standing;};
   const handler=createHandler(store,{now:()=>now});
@@ -33,6 +37,60 @@ function fixture(){
 }
 async function register(f,name='Amber'){const result=await f.call('players',{body:{name}});assert.equal(result.statusCode,201);return result.data;}
 const start=(f,player)=>f.call('runs',{player,body:{day,version:'speed-v1'}});
+
+test('automatic collection is authenticated, paged, finalized and idempotent across both boards',async()=>{
+  const f=fixture(),a=await register(f),b=await register(f,'Birch');
+  (await f.store.playerByToken(hash(a.token))).createdAt=Date.parse('2026-01-01T00:00:00Z');
+  (await f.store.playerByToken(hash(b.token))).createdAt=Date.parse('2026-01-01T00:00:00Z');
+  const collect=(player,body={})=>f.call('rewards/collect',{player,body});
+  assert.equal((await collect(null)).statusCode,401);
+  for(const body of [{before:day},{since:'2026-02-30'},{before:7},{since:day}])assert.equal((await collect(a,body)).statusCode,400);
+  await f.call('journey/finish',{player:a,body:journey()});
+  const run=(await start(f,a)).data;f.advance(10000);await f.call('finish',{player:a,body:{runId:run.id,finds}});
+  f.advance(12*3600000);
+  let result=await collect(a,{rank:1,hints:999});assert.equal(result.statusCode,200);
+  assert.deepEqual(result.data.receipts.map(receipt=>receipt.id),['hearts:'+day]);
+  assert.equal(result.data.receipts[0].hints,5);assert.equal(result.data.through,'2026-10-28');assert.equal(result.data.nextBefore,'2026-10-13');
+  assert.deepEqual((await collect(b)).data.receipts,[],'another player cannot collect this award');
+  const first=result.data.receipts[0];assert.deepEqual((await collect(a)).data.receipts[0],first);
+  f.advance(36*3600000);
+  result=await collect(a,{since:day});
+  assert.equal(result.data.nextBefore,null);assert.deepEqual(result.data.receipts.map(receipt=>receipt.board),['hearts','speed']);
+  assert.deepEqual(result.data.receipts[0],first);
+  f.store.placementRank=async()=>11;
+  f.store.placementCandidates=async()=>[{board:'hearts',day,mine:{}}];
+  assert.deepEqual((await collect(b,{since:day})).data.receipts,[],'participation outside the top ten earns no prize');
+  let candidates;
+  f.store.placementCandidates=async(_id,entries)=>{candidates=entries;return [];};
+  const last=await collect(a,{before:'2026-01-01',since:'2025-01-01'});
+  assert.equal(last.data.nextBefore,null);assert.deepEqual(candidates,[],'expired windows do not read old scores');
+  assert.equal(last.data.since,'2026-07-31');
+});
+
+test('automatic collection retains consent enforcement and a bounded request rate',async()=>{
+  const f=fixture(),player=await register(f);f.advance(24*3600000);
+  const handler=createHandler(f.store,{consent:{async authorize(_event,names,id){
+    assert.deepEqual(names,['leaderboard-and-rankings','public-profile']);assert.equal(id,player.id);
+    throw new ConsentError(403,'Permission is off');
+  }}});
+  f.store.placementCandidates=async()=>{throw Error('Must not read rewards before permission');};
+  const response=await handler({rawPath:'/api/v1/rewards/collect',requestContext:{http:{method:'POST'}},headers:{authorization:'Bearer '+player.token,'X-Firefly-Consent':'proof','content-type':'application/json'},body:'{}'});
+  assert.equal(response.statusCode,403);
+  f.store.placementCandidates=async()=>[];
+  for(let i=0;i<12;i++)assert.equal((await f.call('rewards/collect',{player,body:{}})).statusCode,200);
+  assert.equal((await f.call('rewards/collect',{player,body:{}})).statusCode,429);
+});
+
+test('new profiles do not read reward history from before their account existed',async()=>{
+  const f=fixture(),player=await register(f);let entries;
+  f.store.placementCandidates=async(_id,candidates)=>{entries=candidates;return [];};
+  let result=await f.call('rewards/collect',{player,body:{}});
+  assert.deepEqual(entries,[]);assert.equal(result.data.nextBefore,null);assert.equal(result.data.since,day);
+  f.advance(24*3600000);result=await f.call('rewards/collect',{player,body:{}});
+  assert.deepEqual(entries,[{board:'hearts',day}]);assert.equal(result.data.nextBefore,null);
+  delete (await f.store.playerByToken(hash(player.token))).createdAt;
+  result=await f.call('rewards/collect',{player,body:{}});assert.ok(result.data.nextBefore,'legacy profiles without a creation date retain bounded catch-up');
+});
 
 test('placement rewards enforce ownership, final standings, tiers and durable retry receipts',async()=>{
   const f=fixture(),a=await register(f),b=await register(f,'Birch');

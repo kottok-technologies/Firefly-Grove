@@ -3,7 +3,7 @@ import {rewardClosesAt} from './placement-rewards.js';
 export async function renderPlacementRewards({container,day,api,profile,rewards,onAdded}){
   for(const [board,title] of [['hearts','Daily hearts'],['speed','Daily speed']]){
     const section=document.createElement('section'),heading=document.createElement('h3'),status=document.createElement('p'),button=document.createElement('button');
-    heading.textContent=title;status.setAttribute('role','status');button.className='primary';button.textContent='Claim reward';button.hidden=true;
+    heading.textContent=title;status.setAttribute('role','status');button.className='primary';button.textContent='Collect now';button.hidden=true;
     section.append(heading,status,button);container.append(section);
     if(rewards.has({id:board+':'+day})){status.textContent='This reward is already in your save.';continue;}
     const closes=rewardClosesAt(day,board);
@@ -16,7 +16,7 @@ export async function renderPlacementRewards({container,day,api,profile,rewards,
       if(result.status==='expired'){status.textContent='The 90-day reward claim window has ended.';continue;}
       const rank=result.rank;
       if(result.status!=='eligible'||!rank||rank>10){status.textContent='No top 10 placement for this date. Top 10 earn perks.';continue;}
-      status.textContent='You placed #'+rank+'. Claim your hints and reveals below.';button.hidden=false;
+      status.textContent='You placed #'+rank+'. Collect your hints and reveals below if automatic collection has not finished.';button.hidden=false;
       button.onclick=async()=>{
         button.disabled=true;status.textContent='Saving your reward…';
         try{

@@ -26,8 +26,8 @@ export class DynamoStore{
     }while(cursor&&count<limit);
     return board==='hearts'?count+1:count;
   }
-  async placementRank(board,day,playerId){
-    const mine=await this.get(board==='hearts'?heartPlayerKey(day,playerId):bestKey(day,playerId));
+  async placementRank(board,day,playerId,knownScore){
+    const mine=knownScore===undefined?await this.get(board==='hearts'?heartPlayerKey(day,playerId):bestKey(day,playerId)):knownScore;
     if(!mine)return null;
     const rank=await this.countAhead(board,day,mine,board==='hearts'?10:11);
     return rank<=10?rank:null;
@@ -52,6 +52,25 @@ export class DynamoStore{
     this.topCache.set(key,entry);return entry.promise;
   }
   async getPlacementReward(playerId,board,day){return (await this.get({pk:'PLAYER#'+playerId,sk:'PRIZE#'+board+':'+day}))?.receipt||null;}
+  async placementCandidates(playerId,entries){
+    if(entries.length>28)throw Error('Reward page is too large');
+    let pending=entries.flatMap(({board,day})=>[
+      board==='hearts'?heartPlayerKey(day,playerId):bestKey(day,playerId),
+      {pk:'PLAYER#'+playerId,sk:'PRIZE#'+board+':'+day}
+    ]);
+    const rows=new Map();
+    for(let attempt=0;pending.length&&attempt<4;attempt++){
+      const result=await this.client.send(new BatchGetCommand({RequestItems:{[this.tableName]:{Keys:pending,ConsistentRead:true}}}));
+      for(const row of result.Responses?.[this.tableName]||[])rows.set(row.pk+'|'+row.sk,row);
+      pending=result.UnprocessedKeys?.[this.tableName]?.Keys||[];
+      if(pending.length)await new Promise(resolve=>setTimeout(resolve,30*(attempt+1)));
+    }
+    if(pending.length)throw Error('Reward lookup throttled');
+    return entries.map(({board,day})=>{
+      const key=board==='hearts'?heartPlayerKey(day,playerId):bestKey(day,playerId);
+      return {board,day,mine:rows.get(key.pk+'|'+key.sk),receipt:rows.get('PLAYER#'+playerId+'|PRIZE#'+board+':'+day)?.receipt};
+    }).filter(entry=>entry.mine||entry.receipt);
+  }
   async savePlacementReward(playerId,receipt){
     try{
       await this.send(UpdateCommand,{Key:{pk:'PLAYER#'+playerId,sk:'PRIZE#'+receipt.id},UpdateExpression:'SET receipt=:receipt',ExpressionAttributeValues:{':receipt':receipt},ConditionExpression:'attribute_not_exists(pk)'});
