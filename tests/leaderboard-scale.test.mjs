@@ -62,3 +62,24 @@ test('shared top-50 cache coalesces concurrent requests, expires, bounds memory 
   for(let i=0;i<130;i++)await f.store.topRows('speed','day-'+i);
   assert.equal(f.store.topCache.size,128);
 });
+
+test('automatic reward discovery reads at most 56 exact keys and retries only unprocessed keys',async()=>{
+  const calls=[],receipt={id:'speed:2026-10-27',rank:1,hints:5,reveals:3};let fail=false;
+  const store=new DynamoStore('test',{async send(command){
+    assert.equal(command.constructor.name,'BatchGetCommand');
+    const {Keys,ConsistentRead}=command.input.RequestItems.test;calls.push(Keys);
+    assert.equal(ConsistentRead,true);assert.ok(Keys.length<=56);
+    if(fail)return {UnprocessedKeys:{test:{Keys}}};
+    if(calls.length===1)return {Responses:{test:[{pk:'DAY#2026-10-27',sk:'PLAYER#target',rankKey:'SCORE#target'}]},UnprocessedKeys:{test:{Keys:Keys.slice(1)}}};
+    return {Responses:{test:[{pk:'PLAYER#target',sk:'PRIZE#speed:2026-10-27',receipt}]}};
+  }});
+  const entries=[{board:'speed',day:'2026-10-27'},{board:'hearts',day:'2026-10-27'}];
+  const result=await store.placementCandidates('target',entries);
+  assert.equal(result.length,1);assert.equal(result[0].receipt,receipt);assert.equal(result[0].mine.rankKey,'SCORE#target');assert.equal(calls[1].length,3);
+  assert.deepEqual(await store.placementCandidates('target',[]),[]);
+  await assert.rejects(store.placementCandidates('target',Array(29).fill(entries[0])),/too large/);
+  fail=true;const before=calls.length;await assert.rejects(store.placementCandidates('target',entries),/throttled/);assert.equal(calls.length-before,4);
+  const empty=new DynamoStore('test',{async send(){return {};}});assert.deepEqual(await empty.placementCandidates('target',entries),[]);
+  const ranked=fixture({before:2});assert.equal(await ranked.store.placementRank('hearts','2026-10-27','target',{hearts:5}),3);
+  assert.deepEqual(ranked.calls.map(call=>call.type),['QueryCommand'],'eligibility reuses the batch-read own score');
+});

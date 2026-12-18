@@ -13,10 +13,12 @@ test('private snapshots preserve progression and profile credentials without tes
   state.leaderboardProfile=state.leaderboardProfiles[origin];state.journeyHearts.pending.push({owner:'test',body:{}});
   const prizeKey=origin+'|'+state.leaderboardProfiles[origin].id+'|speed:2026-10-27';
   state.placementReceipts={[prizeKey]:true,'test|other|hearts:2026-10-27':true};
+  state.placementCollections={[origin+'|'+state.leaderboardProfiles[origin].id]:{through:'2026-10-28'}};
   const selected=cloudState(state,origin),{text}=encodeCloudSave(selected,{id:'snapshot-1',savedAt:'2026-10-28T00:00:00Z'}),save=parseCloudSave(text);
   assert.deepEqual(save.state,selected);assert.equal(save.state.leaderboardProfiles[origin].token,'a'.repeat(64));
   assert.equal(save.state.onboardingVersion,1);assert.equal(save.state.onlineRankings,false,'restoring a cloud save must preserve opting out of rankings');
   assert.deepEqual(save.state.placementReceipts,{[prizeKey]:true});
+  assert.equal(save.state.placementCollections,undefined,'restore must rediscover receipts instead of restoring a stale collection checkpoint');
   assert.throws(()=>parseCloudSave(text.replace('"'+prizeKey+'":true','"'+prizeKey+'":false')));
   assert.equal(save.state.leaderboardProfiles.test,undefined);assert.equal(save.state.leaderboardProfile,undefined);assert.equal(save.state.notForCloud,undefined);assert.equal(save.state.previousPuzzle,undefined);
   assert.equal(save.state.dailyRun.online,undefined);assert.equal(save.state.dailyRun.rankedFinds,undefined);assert.ok(state.dailyRun.online);

@@ -23,6 +23,8 @@ test('DynamoDB transactions preserve one best score through retries and concurre
     const claims=await Promise.all([store.savePlacementReward(player.id,prize),store.savePlacementReward(player.id,{...prize,hints:999})]);
     assert.deepEqual(claims[0],claims[1]);
     assert.deepEqual(await store.getPlacementReward(player.id,'speed',day),claims[0]);
+    const existing=await store.placementCandidates(player.id,[{board:'speed',day},{board:'hearts',day}]);
+    assert.equal(existing.length,1);assert.deepEqual(existing[0].receipt,claims[0]);assert.equal(existing[0].mine,undefined);
     assert.equal(await store.limit('test',2,60000,1000),1);assert.equal(await store.limit('test',2,60000,1000),2);
     const makeRun=()=>({id:randomUUID(),playerId:player.id,day,version:'speed-v1',status:'active',startedAt:1000});
     const finish=(run,elapsedMs,mistakes=0)=>({...run,status:'finished',finishedAt:1000+elapsedMs,elapsedMs,mistakes});
@@ -62,6 +64,8 @@ test('journey hearts are atomic, deduplicate across days, and share ranks outsid
     const same=await Promise.all([finish(a,1),finish(a,1)]);assert.equal(same.filter(result=>result.credited).length,1);
     await Promise.all([finish(a,2,2),finish(a,3,1)]);
     let board=await store.heartsBoard(day,a);assert.equal(board.mine.hearts,6);assert.equal(board.mine.levels,3);assert.equal(board.total,1);
+    const candidates=await store.placementCandidates(a,[{board:'hearts',day},{board:'speed',day}]);
+    assert.equal(candidates.length,1);assert.equal(candidates[0].mine.hearts,6);assert.equal(await store.placementRank('hearts',day,a,candidates[0].mine),1);
     await finish(b,1);await finish(b,2);board=await store.heartsBoard(day,b);
     assert.deepEqual(board.entries.map(row=>row.rank),[1,1]);assert.equal(board.mine.hearts,6);
     await finish(a,4,1);await store.rename(a,'Fern');board=await store.heartsBoard(day,a);

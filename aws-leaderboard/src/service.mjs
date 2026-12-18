@@ -83,6 +83,30 @@ export function createHandler(store,{now=()=>Date.now(),consent=null,enforceCons
       }
       const player=await authenticate();
       await checkConsent(rankingPermissions,player.id);
+      if(path==='/api/v1/rewards/collect'&&method==='POST'){
+        await limit('reward-collect:'+player.id,12,60000);
+        const input=body(),dayMs=86400000,todayMs=Date.parse(today+'T00:00:00Z');
+        const date=offset=>dailyKey(new Date(todayMs+offset*dayMs));
+        const validDay=value=>typeof value==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&dailyKey(new Date(value+'T00:00:00Z'))===value;
+        const before=input.before??date(-1),requestedSince=input.since??date(-90);
+        if(!validDay(before)||!validDay(requestedSince)||before>=today||requestedSince>=today)throw new ApiError(400,'Choose past UTC dates for reward collection.');
+        const accountSince=Number.isSafeInteger(player.createdAt)&&player.createdAt>=0&&player.createdAt<=time?dailyKey(new Date(player.createdAt)):date(-90);
+        const since=[requestedSince,date(-90),accountSince].sort().at(-1),entries=[];
+        let cursor=Date.parse(before+'T00:00:00Z'),oldest=Date.parse(since+'T00:00:00Z');
+        for(let count=0;count<14&&cursor>=oldest;count++,cursor-=dayMs){
+          const day=dailyKey(new Date(cursor));
+          for(const board of ['hearts','speed'])if(time>=rewardClosesAt(day,board))entries.push({board,day});
+        }
+        const receipts=[];
+        for(const entry of await store.placementCandidates(player.id,entries)){
+          if(entry.receipt){receipts.push(entry.receipt);continue;}
+          const rank=await store.placementRank(entry.board,entry.day,player.id,entry.mine),prize=placementPrize(rank);
+          if(prize)receipts.push(await store.savePlacementReward(player.id,{
+            id:entry.board+':'+entry.day,board:entry.board,day:entry.day,rank,hints:prize.hints,reveals:prize.reveals
+          }));
+        }
+        return respond({receipts,since,through:today,nextBefore:cursor>=oldest?dailyKey(new Date(cursor)):null});
+      }
       if(path==='/api/v1/rewards'&&method==='GET'||path==='/api/v1/rewards/claim'&&method==='POST'){
         await limit('reward:'+player.id,60,60000);
         const {board,day}=method==='GET'?event.queryStringParameters||{}:body();
