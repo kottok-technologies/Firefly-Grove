@@ -25,6 +25,23 @@ resource "aws_dynamodb_table" "scores" {
     name = "sk"
     type = "S"
   }
+  # Sparse: only bound consent records have both playerId and state. Existing
+  # records are backfilled by DynamoDB, so old Google Play saves can recover.
+  attribute {
+    name = "playerId"
+    type = "S"
+  }
+  attribute {
+    name = "state"
+    type = "S"
+  }
+  global_secondary_index {
+    name               = "consent-by-player"
+    hash_key           = "playerId"
+    range_key          = "state"
+    projection_type    = "INCLUDE"
+    non_key_attributes = ["sessionId", "environment", "claimedAt"]
+  }
   ttl {
     attribute_name = "expires"
     enabled        = true
@@ -66,6 +83,7 @@ resource "aws_iam_role_policy" "runtime" {
         Effect = "Allow", Resource = aws_dynamodb_table.scores.arn
         Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:BatchGetItem", "dynamodb:ConditionCheckItem"]
       },
+      { Effect = "Allow", Action = ["dynamodb:Query"], Resource = "${aws_dynamodb_table.scores.arn}/index/consent-by-player" },
       { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${aws_cloudwatch_log_group.lambda.arn}:*" },
       {
         Effect    = "Allow", Action = ["kms:Decrypt", "kms:DescribeKey"], Resource = var.service_kms_key_arn

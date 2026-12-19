@@ -53,6 +53,11 @@ export function createHandler(store,{now=()=>Date.now(),consent=null,enforceCons
       if(path.startsWith('/api/v1/consent/')&&method==='POST'){
         if(!consent)throw new ConsentError(503,'k-ID server verification is not configured yet.');
         await limit('consent:'+ipHash,30,60000);
+        if(path==='/api/v1/consent/recover'){
+          const player=await authenticate();
+          await limit('consent-recover:'+player.id,10,60000);
+          return respond(await consent.recover(event,player,enforceConsent));
+        }
         if(path==='/api/v1/consent/claim')return respond(await consent.claim(event,body()));
         if(path==='/api/v1/consent/session')return respond(await consent.signal(event));
         if(path==='/api/v1/consent/delete')return respond(await consent.remove(event));

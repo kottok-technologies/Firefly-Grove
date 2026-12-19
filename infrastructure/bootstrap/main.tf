@@ -92,6 +92,7 @@ resource "aws_iam_policy" "runtime_boundary" {
     Version = "2012-10-17"
     Statement = [
       { Effect = "Allow", Action = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem", "dynamodb:Query", "dynamodb:BatchGetItem", "dynamodb:ConditionCheckItem"], Resource = local.table_arn },
+      { Effect = "Allow", Action = ["dynamodb:Query"], Resource = "${local.table_arn}/index/consent-by-player" },
       { Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "${local.logs_arn}:*" },
       {
         Effect    = "Allow", Action = ["kms:Decrypt", "kms:DescribeKey"], Resource = aws_kms_key.service.arn

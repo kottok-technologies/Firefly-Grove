@@ -46,13 +46,19 @@ function fixture(){
   const store={
     consentGet:async key=>records.get(key),
     consentStart:async(key,claimHash)=>{if(records.has(key))return false;records.set(key,{claimHash,state:'processing'});return true;},
-    consentClaimed:async(key,hash,result)=>{records.set(key,{claimHash:hash,state:'claimed',[result.type+'Id']:result[result.type+'Id']});},
+    consentClaimed:async(key,hash,result,environment)=>{records.set(key,{claimHash:hash,state:'claimed',environment,claimedAt:1,[result.type+'Id']:result[result.type+'Id']});},
     consentResolve:async(key,_challenge,sessionId)=>{records.get(key).sessionId=sessionId;},
     consentBind:async(key,playerId)=>{const r=records.get(key);if(r.playerId&&r.playerId!==playerId)throw new ConsentError(403,'wrong owner');r.playerId=playerId;},
     consentRemove:async key=>records.delete(key),
+    consentForPlayer:async playerId=>[...records].filter(([,r])=>r.playerId===playerId).map(([key,r])=>({pk:'CONSENT#'+key,...r})),
+    consentRecover:async(key,_sourceId,playerId,source,environment)=>{
+      const previous=records.get(key);
+      if(previous&&(previous.playerId!==playerId||previous.sessionId!==source.sessionId))throw new ConsentError(409,'collision');
+      const result={state:'claimed',sessionId:source.sessionId,playerId,environment,claimedAt:source.claimedAt||0};records.set(key,result);return result;
+    },
   };
   const provider={ensureConfigured:async()=>{},claim:async()=>{claimCalls++;return {type:'challenge',status:'PENDING',challengeId:id};},resolve:async()=>resolved?id:null,
-    session:async()=>({...allowed,permissions:allowed.permissions.map(p=>({...p,enabled}))}),delete:async()=>{deleted=true;}};
+    session:async()=>{if(deleted)throw new ConsentError(409,'deleted');return {...allowed,permissions:allowed.permissions.map(p=>({...p,enabled}))};},delete:async()=>{deleted=true;}};
   return {store,provider,service:consentService(store,{test:provider}),records,get calls(){return claimCalls;},resolve(){resolved=true;},revoke(){enabled=false;},get deleted(){return deleted;}};
 }
 test('claim receipts retry safely; server resolves its own challenge and checks current permission per request',async()=>{
