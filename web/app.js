@@ -1,4 +1,4 @@
-import {showKidSettings,setupKidLeaderboards,hasKidSettings,requireCustomUsername,kidStatus} from './kid-bridge.js';
+import {showKidSettings,setupKidLeaderboards,hasKidSettings,requireCustomUsername,kidStatus,createVerificationRecovery} from './kid-bridge.js';
 import {createOnboarding} from './onboarding.js';
 import {createCelebrations} from './celebrations.js';
 import {createMotion} from './motion.js';
@@ -29,7 +29,7 @@ const fly = '<span class="firefly-arrival"><img class="firefly-sprite" src="./as
 const cross = '<svg class="cross-mark" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke-linecap="round"><g stroke="#fffdec" stroke-width="6"><path class="cross-line" pathLength="1" d="M8 8 24 24"/><path class="cross-line cross-second" pathLength="1" d="M24 8 8 24"/></g><g stroke="#234536" stroke-width="3.5"><path class="cross-line" pathLength="1" d="M8 8 24 24"/><path class="cross-line cross-second" pathLength="1" d="M24 8 8 24"/></g></svg>';
 const defaults = () => ({ version:1, installSeed:crypto.getRandomValues(new Uint32Array(1))[0], level:1, completed:0, hints:3, reveals:2, game:null, settings:{ autoCross:false, haptics:true } });
 let state;
-let cloud=null,cloudChoiceCancel=null,restoringCloud=false,nativePaused=false,onboarding=null;
+let cloud=null,cloudChoiceCancel=null,restoringCloud=false,nativePaused=false,onboarding=null,verificationRecovery=null;
 try { state=JSON.parse(localStorage.getItem(STORAGE)); if(state?.version!==1 || !Number.isInteger(state.level) || !state.settings) state=null; } catch {}
 state ||= defaults();
 delete state.settings.targetMode;
@@ -232,7 +232,7 @@ function render(){
   const daily=mode==='daily';
   $('level-prefix').textContent=daily?'Daily':'Level';$('level').textContent=daily?'':game.level;
   $('difficulty').textContent=daily?(game.online?'Ranked':'Practice'):levelConfig(game.level,game.generation||'journey-v1').label;
-  $('chapter').textContent=daily?`${game.dailyDay} · UTC`:game.level<=6?'THE FIRST GLOW':'INTO THE GROVE';
+  $('chapter').textContent=daily?`${game.dailyDay}`:game.level<=6?'THE FIRST GLOW':'INTO THE GROVE';
   lesson=daily?null:trainingStep(game);
   $('journey-tools').hidden=daily||!!lesson;$('daily-rules').hidden=!daily;
   $('hint').disabled=$('reveal').disabled=daily||!!lesson||busy||game.completed;
@@ -496,6 +496,13 @@ $('help').onclick=()=>dialog('help');
 function showSettings(){
   dialog('settings');
   $('kid-settings').hidden=!hasKidSettings;
+  const verificationButton=$('verification-recover');
+  verificationButton.hidden=!hasKidSettings||!profiles.profile.token;
+  $('verification-status').textContent=verificationRecovery?.message||'';
+  verificationButton.onclick=async()=>{
+    verificationButton.disabled=true;
+    try{await verificationRecovery.resume({explicit:true});}finally{verificationButton.disabled=false;}
+  };
   $('leaderboard-setup').hidden=!hasKidSettings;
   $('leaderboard-setup').textContent=onlineAllowed()?'Leaderboards: on · Manage setup':'Set up optional leaderboards';
   $('leaderboard-setup').onclick=()=>{close();onboarding.online();};
@@ -532,7 +539,7 @@ function showSettings(){
       $('cloud-recovery-cancel').onclick=showSettings;
       $('cloud-recovery-confirm').onclick=async()=>{
         $('cloud-recovery-confirm').disabled=true;
-        try{await cloud.disconnect();restoreDeviceState(previous);}
+        try{await cloud.disconnect();await restoreDeviceState(previous);}
         catch(error){$('cloud-recovery-error').textContent=error.message;$('cloud-recovery-confirm').disabled=false;}
       };
     }catch(error){$('cloud-status').textContent=error.message;}
@@ -574,19 +581,25 @@ function showCloudConflict(choices,select,cancel){
   }
   $('cloud-choice-cancel').onclick=()=>{cancelCloudChoice();showSettings();};
 }
-function restoreDeviceState(restored){
+async function restoreDeviceState(restored){
     const backup=localStorage.getItem(STORAGE);
     if(backup)localStorage.setItem('firefly-cloud-before-restore-v1',backup);
     localStorage.setItem(STORAGE,JSON.stringify(restored));state=restored;restoringCloud=true;
+    await verificationRecovery?.resume({explicit:true});
     setTimeout(()=>location.reload(),0);
 }
+verificationRecovery=createVerificationRecovery({origin:LEADERBOARD_ORIGIN,storage:localStorage,
+  profile:()=>state.leaderboardProfiles?.[LEADERBOARD_ORIGIN],optedIn:()=>state.onlineRankings===true,
+  paused:()=>nativePaused||document.hidden,
+  onStatus:text=>{if($('verification-status'))$('verification-status').textContent=text;}
+});
 cloud=cloudManager({bridge:cloudBridge(),storage:localStorage,readState:()=>state,origin:LEADERBOARD_ORIGIN,
   onStatus:updateCloudSettings,onConflict:showCloudConflict,restore:restoreDeviceState});
 void cloud.initialize();
 $('settings').onclick=showSettings;
 $('cloud-attention').onclick=()=>{showSettings();cloud.showChoices();};
 document.addEventListener('firefly-pause',()=>{nativePaused=true;celebrations.clear();cancelTap();cancelDrag();save();tick=Date.now();stopIdle();finishCellMotion();if(!restoringCloud)void cloud.flush();});
-document.addEventListener('firefly-resume',()=>{nativePaused=false;tick=Date.now();updateTime();scheduleIdle();void onboarding?.refresh();if(!restoringCloud){void cloud.flush();void syncHearts();void collectRewards();}});
+document.addEventListener('firefly-resume',()=>{nativePaused=false;tick=Date.now();updateTime();scheduleIdle();void onboarding?.refresh();void verificationRecovery?.resume({discover:true});if(!restoringCloud){void cloud.flush();void syncHearts();void collectRewards();}});
 setInterval(()=>{const now=Date.now();if(mode==='journey'&&isPlaying&&!nativePaused&&game&&!busy&&!game.completed&&game.lives>0&&!document.hidden&&!modal.open){game.elapsed+=Math.min(2,Math.floor((now-tick)/1000));updateTime();if(game.elapsed%10===0)save();}tick=now;},1000);
 setInterval(()=>{if(mode==='daily'&&isPlaying&&game&&!busy&&!document.hidden)updateTime();},100);
 setInterval(()=>{if(!isPlaying)renderHome();},30000);
@@ -598,6 +611,7 @@ onboarding=createOnboarding({root:$('onboarding-screen'),state,profile:profiles.
   onFinished:enabled=>{renderHome();if(!isPlaying)$('play').focus();if(enabled){profiles.ensureOnline().catch(()=>{});void syncHearts();void collectRewards(true);}}
 });
 onboarding.start();
+void verificationRecovery.resume({discover:true});
 if('serviceWorker'in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
 
 
@@ -665,7 +679,7 @@ function collectRewards(force=false){
   return collectingRewards;
 }
 if(LEADERBOARD_ORIGIN&&onlineAllowed()){profiles.ensureOnline().catch(()=>{});void syncHearts();void collectRewards();}
-window.addEventListener('online',()=>{if(LEADERBOARD_ORIGIN&&onlineAllowed()){profiles.ensureOnline().catch(()=>{});void syncHearts();void collectRewards();}});
+window.addEventListener('online',()=>{void verificationRecovery.resume({discover:true});if(LEADERBOARD_ORIGIN&&onlineAllowed()){profiles.ensureOnline().catch(()=>{});void syncHearts();void collectRewards();}});
 async function syncHearts(){
   if(restoringCloud||!onlineAllowed())return;
   await hearts.flush();
@@ -679,7 +693,7 @@ function updateJourneyHeartStatus(run){
   if(game!==run||!$('journey-heart-status'))return;
   const entry=run.heartCompletion;
   if(!onlineAllowed()){$('journey-heart-status').textContent=`Finished with ${run.lives} hearts. Online leaderboards are optional.`;return;}
-  $('journey-heart-status').textContent=!entry?'This level has already contributed its hearts.':entry.status==='synced'?`+${entry.hearts} hearts · Daily total ${entry.result.mine.hearts} · Rank #${entry.result.mine.rank}`:entry.status==='duplicate'?'This level has already contributed its hearts.':entry.status==='pending'?`${entry.hearts} hearts awaiting upload. Sync before 00:00 UTC.${entry.error?' '+entry.error:''}`:entry.error;
+  $('journey-heart-status').textContent=!entry?'This level has already contributed its hearts.':entry.status==='synced'?`+${entry.hearts} hearts · Daily total ${entry.result.mine.hearts} · Rank #${entry.result.mine.rank}`:entry.status==='duplicate'?'This level has already contributed its hearts.':entry.status==='pending'?`${entry.hearts} hearts awaiting upload. Sync before the daily reset.${entry.error?' '+entry.error:''}`:entry.error;
 }
 $('hearts-leaderboard').onclick=()=>showHeartsLeaderboard();
 async function showHeartsLeaderboard(day=dailyKey()){
@@ -702,13 +716,14 @@ async function showHeartsLeaderboard(day=dailyKey()){
     }
     if(hearts.pending().length){
       const reason=hearts.pending().find(entry=>entry.error)?.error;
-      status.textContent+=' · '+hearts.pending().length+' levels awaiting upload.'+(reason?' '+reason:' Sync before 00:00 UTC.');
+      status.textContent+=' · '+hearts.pending().length+' levels awaiting upload.'+(reason?' '+reason:' Sync before the daily reset.');
     }
   }catch(error){if(status.isConnected)status.textContent=error.status===404?'Heart rankings are awaiting the server update.':error.message;}
 }
 
 document.addEventListener('firefly-permissions',()=>{
   void onboarding?.refresh();
+  void verificationRecovery?.resume({discover:true});
   if($('profile-save')&&hasKidSettings)void kidStatus().then(status=>{if($('profile-save'))$('profile-save').disabled=$('race-name').disabled=!status.username;}).catch(()=>{});
   if(!restoringCloud){void syncHearts();void collectRewards();}
 });

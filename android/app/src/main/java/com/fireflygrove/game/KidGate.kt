@@ -254,6 +254,25 @@ class KidGate(private val activity: ComponentActivity) {
     fun allowed(name: String): Boolean = passed && permissions[PermissionName(name)] == true
     fun proof(): String = if (passed) claims.proof() else ""
     fun claimMessage(): String = claims.message
+    fun environment(): String = if (live) "live" else "test"
+    fun recoverySuppressed(): Boolean = prefs.getBoolean("recoverySuppressed", false)
+    fun recover(profileId: String, token: String, callback: (Boolean, String) -> Unit) {
+        claims.recover(profileId, token) { restored, detail ->
+            activity.runOnUiThread {
+                if (restored) {
+                    settings = false
+                    web?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    passed = false
+                    permissions = emptyMap()
+                    introduced = true
+                    claimRevision++
+                    reset++
+                    notifyPermissions()
+                }
+                callback(restored, detail)
+            }
+        }
+    }
     private fun notifyPermissions() {
         web?.evaluateJavascript("document.dispatchEvent(new Event('firefly-permissions'))", null)
     }

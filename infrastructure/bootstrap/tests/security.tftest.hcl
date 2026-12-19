@@ -12,6 +12,9 @@ mock_provider "aws" {
   mock_resource "aws_iam_policy" {
     defaults = { arn = "arn:aws:iam::111111111111:policy/firefly-grove-production-runtime-boundary" }
   }
+  mock_resource "aws_secretsmanager_secret" {
+    defaults = { arn = "arn:aws:secretsmanager:us-east-1:111111111111:secret:firefly-grove-kid-test-abcdef" }
+  }
   mock_resource "aws_iam_openid_connect_provider" {
     defaults = { arn = "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com" }
   }
@@ -19,6 +22,12 @@ mock_provider "aws" {
 variables { aws_account_id = "111111111111" }
 run "state_and_oidc_are_restricted" {
   command = plan
+  assert {
+    condition = anytrue([for statement in jsondecode(aws_iam_policy.runtime_boundary.policy).Statement : try(
+      statement.Resource == "${local.table_arn}/index/consent-by-player" && toset(statement.Action) == toset(["dynamodb:Query"]), false
+    )])
+    error_message = "The runtime boundary must allow only Query on the exact consent recovery index."
+  }
   assert {
     condition     = aws_s3_bucket_versioning.state.versioning_configuration[0].status == "Enabled" && aws_s3_bucket_public_access_block.state.block_public_policy && aws_s3_bucket_public_access_block.state.restrict_public_buckets
     error_message = "State must be versioned and private."

@@ -19,13 +19,24 @@ internal object KidBridge {
                 val request = JSONObject(text)
                 val id = request.optString("id")
                 val operation = request.optString("operation")
-                if (!id.matches(Regex("[a-z0-9-]{1,64}")) || operation !in setOf("status", "settings", "leaderboards")) return@addWebMessageListener
+                if (!id.matches(Regex("[a-z0-9-]{1,64}")) || operation !in setOf("status", "settings", "leaderboards", "recover")) return@addWebMessageListener
+                if (operation == "recover") {
+                    val profile = request.optJSONObject("profile") ?: return@addWebMessageListener
+                    gate.recover(profile.optString("id"), profile.optString("token")) { restored, detail ->
+                        try {
+                            reply.postMessage(JSONObject().put("id", id).put("ok", restored)
+                                .put("restored", restored).put("message", detail).put("error", if (restored) "" else detail).toString())
+                        } catch (_: Exception) { /* The restored page may already be reloading. */ }
+                    }
+                    return@addWebMessageListener
+                }
                 if (operation != "status") gate.openSettings(operation == "leaderboards")
                 val proof = gate.proof()
                 reply.postMessage(JSONObject().put("id", id).put("ok", true)
                     .put("rankings", gate.allowed("leaderboard-and-rankings"))
                     .put("publicProfile", gate.allowed("public-profile"))
                     .put("username", gate.allowed("custom-username"))
+                    .put("environment", gate.environment()).put("recoverySuppressed", gate.recoverySuppressed())
                     .put("proof", proof).put("message", gate.claimMessage()).toString())
             } catch (_: Exception) { /* Malformed messages never authorize anything. */ }
         }

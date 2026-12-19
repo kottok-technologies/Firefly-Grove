@@ -40,6 +40,18 @@ mock_provider "aws" {
 run "production_security_defaults" {
   command = plan
   assert {
+    condition = anytrue([for index in aws_dynamodb_table.scores.global_secondary_index :
+      index.name == "consent-by-player" && index.hash_key == "playerId" && index.range_key == "state" && index.projection_type == "INCLUDE" && toset(index.non_key_attributes) == toset(["sessionId", "environment", "claimedAt"])
+    ])
+    error_message = "Consent recovery must use the sparse account lookup and project only recovery metadata."
+  }
+  assert {
+    condition = anytrue([for statement in jsondecode(aws_iam_role_policy.runtime.policy).Statement : try(
+      statement.Resource == "${aws_dynamodb_table.scores.arn}/index/consent-by-player" && toset(statement.Action) == toset(["dynamodb:Query"]), false
+    )])
+    error_message = "Recovery may query only its exact consent index."
+  }
+  assert {
     condition     = aws_lambda_function.api.memory_size >= 1769
     error_message = "Authoritative puzzle replay needs at least one vCPU worth of Lambda allocation."
   }
