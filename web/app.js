@@ -232,7 +232,7 @@ function render(){
   const daily=mode==='daily';
   $('level-prefix').textContent=daily?'Daily':'Level';$('level').textContent=daily?'':game.level;
   $('difficulty').textContent=daily?(game.online?'Ranked':'Practice'):levelConfig(game.level,game.generation||'journey-v1').label;
-  $('chapter').textContent=daily?`${game.dailyDay} · UTC`:game.level<=6?'THE FIRST GLOW':'INTO THE GROVE';
+  $('chapter').textContent=daily?`${game.dailyDay}`:game.level<=6?'THE FIRST GLOW':'INTO THE GROVE';
   lesson=daily?null:trainingStep(game);
   $('journey-tools').hidden=daily||!!lesson;$('daily-rules').hidden=!daily;
   $('hint').disabled=$('reveal').disabled=daily||!!lesson||busy||game.completed;
@@ -693,7 +693,7 @@ function updateJourneyHeartStatus(run){
   if(game!==run||!$('journey-heart-status'))return;
   const entry=run.heartCompletion;
   if(!onlineAllowed()){$('journey-heart-status').textContent=`Finished with ${run.lives} hearts. Online leaderboards are optional.`;return;}
-  $('journey-heart-status').textContent=!entry?'This level has already contributed its hearts.':entry.status==='synced'?`+${entry.hearts} hearts · Daily total ${entry.result.mine.hearts} · Rank #${entry.result.mine.rank}`:entry.status==='duplicate'?'This level has already contributed its hearts.':entry.status==='pending'?`${entry.hearts} hearts awaiting upload. Sync before 00:00 UTC.${entry.error?' '+entry.error:''}`:entry.error;
+  $('journey-heart-status').textContent=!entry?'This level has already contributed its hearts.':entry.status==='synced'?`+${entry.hearts} hearts · Daily total ${entry.result.mine.hearts} · Rank #${entry.result.mine.rank}`:entry.status==='duplicate'?'This level has already contributed its hearts.':entry.status==='pending'?`${entry.hearts} hearts awaiting upload. Sync before the daily reset.${entry.error?' '+entry.error:''}`:entry.error;
 }
 $('hearts-leaderboard').onclick=()=>showHeartsLeaderboard();
 async function showHeartsLeaderboard(day=dailyKey()){
@@ -716,7 +716,7 @@ async function showHeartsLeaderboard(day=dailyKey()){
     }
     if(hearts.pending().length){
       const reason=hearts.pending().find(entry=>entry.error)?.error;
-      status.textContent+=' · '+hearts.pending().length+' levels awaiting upload.'+(reason?' '+reason:' Sync before 00:00 UTC.');
+      status.textContent+=' · '+hearts.pending().length+' levels awaiting upload.'+(reason?' '+reason:' Sync before the daily reset.');
     }
   }catch(error){if(status.isConnected)status.textContent=error.status===404?'Heart rankings are awaiting the server update.':error.message;}
 }
