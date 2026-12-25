@@ -2,7 +2,7 @@
 
 Developer: Kottok Technologies. Privacy/deletion contact: kottok.technologies@gmail.com (confirmed by the developer).
 
-Public URL after the matching API deployment:
+Public URL:
 
 https://www.kottok-technologies.com/games/fireflygrove/privacy-policy.html
 
@@ -10,9 +10,9 @@ The same page includes an externally accessible deletion-request section at:
 
 https://www.kottok-technologies.com/games/fireflygrove/privacy-policy.html#delete-data
 
-`web/privacy-policy.js` is the canonical, static policy. The existing AWS Lambda bundles and serves it without authentication, database access, scripts or external assets. The custom domain uses a dedicated DNS-validated ACM certificate, a regional API Gateway domain with a `games/fireflygrove` mapping, a new www alias in the verified existing Route 53 zone, and exact GET/HEAD routes. Terraform manages only the new records, not the zone or its existing mail records. The original API URL `https://w51xbjq2xa.execute-api.us-east-1.amazonaws.com/api/v1/privacy` remains an alternate endpoint. It is publicly readable HTML rather than a PDF or an authenticated document. `GET` and `HEAD` are supported. The packaged Settings reader uses exactly the same policy content and works offline.
+The company website owns both public documents under public/games/fireflygrove/. Its exact www mappings take precedence over the game mapping. Legacy API paths redirect to the apex website. Keep the delete-data anchor intact.
 
-After editing the canonical content, run `node scripts/sync-privacy.mjs` to refresh `web/privacy.html`. CI rejects a stale offline copy. The API update must pass CI and CodeQL, then go through the existing reviewed Terraform plan/apply workflow and required production approval. Leave `build_release` unchecked: publishing the policy does not require an APK/AAB or a version bump. Confirm the live page returns HTTP 200, contains the correct email and policy date, and can be read without a login before entering the URL in Play Console. Existing installed APKs gain the Settings reader only after a requested app update.
+To refresh the offline Settings reader, run node scripts/sync-privacy.mjs with the path to the reviewed privacy-policy.html from the website checkout. Commit both generated files. The game never downloads HTML into the reader. Publishing website edits does not require an app release. Installed offline copies update with the next app release.
 
 ## Handling deletion requests
 
@@ -26,7 +26,7 @@ Deleting local storage is separate from deleting the AWS profile or Google Saved
 
 ## Before Play submission
 
-Ensure the Play Data safety answers match actual app and SDK behavior. Google Play Games has its own analytics/diagnostics collection and the integrated AdMob SDK has its own data handling. The October 30 policy update describes rewarded ads; deploy it through the protected Terraform workflow before distributing an ad-enabled release. See ADS.md. Target-audience/Families declarations are separate from this policy. Review the policy when adding ads, analytics, new data fields or new retention practices; do not silently rely on this version for those changes.
+Ensure the Play Data safety answers match actual app and SDK behavior. Google Play Games has its own analytics/diagnostics collection and the integrated AdMob SDK has its own data handling. The October 30 policy update describes rewarded ads; verify it on the public website before distributing an ad-enabled release. See ADS.md. Target-audience/Families declarations are separate from this policy. Review the policy when adding ads, analytics, new data fields or new retention practices; do not silently rely on this version for those changes.
 
 References:
 

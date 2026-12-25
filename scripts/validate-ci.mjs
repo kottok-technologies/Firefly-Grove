@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFile,readdir,access} from 'node:fs/promises';
 import {parseDocument} from 'yaml';
-import {privacyDocument} from '../web/privacy-policy.js';
+import {privacyContent} from '../web/privacy-policy.js';
 import {fireflyFrames} from '../web/firefly-frames.js';
 const root=new URL('../',import.meta.url),read=path=>readFile(new URL(path,root),'utf8');
 for(const file of await readdir(new URL('.github/workflows/',root))){
@@ -36,7 +36,7 @@ for(const file of ['android-release.yml','terraform-deploy.yml']){
   assert.ok(job.steps.some(step=>step.run==='node scripts/android-signing.mjs verify'),'Release APK certificate must be verified');
   assert.ok(job.steps.some(step=>step.if==='always()'&&step.run==='node scripts/android-signing.mjs clean'),'Signing material must be cleaned after failures too');
 }
-assert.equal((await read('web/privacy.html')).trimEnd(),privacyDocument,'Privacy HTML is stale; run node scripts/sync-privacy.mjs');
+assert.equal((await read('web/privacy.html')).replaceAll('\r\n','\n').split('<main>')[1]?.split('</main>')[0],privacyContent,'Refresh the offline snapshot with scripts/sync-privacy.mjs and the website privacy HTML');
 const dependabot=parseDocument(await read('.github/dependabot.yml'));assert.equal(dependabot.errors.length,0);
 for(const directory of ['', 'aws-leaderboard/']){
   const manifest=JSON.parse(await read(directory+'package.json')),lock=JSON.parse(await read(directory+'package-lock.json'));
